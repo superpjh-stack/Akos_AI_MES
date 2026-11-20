@@ -111,27 +111,8 @@ def test_not_an_excel_file():
     assert "열 수 없습니다" in result.errors[0].message
 
 
-def nonghyup_book():
-    """농협사료 견적서를 표준 양식 행으로 옮긴 것."""
-    code = "RBTS-PN-26-003"
-    dims = [(2100, 4000, 3.0), (1546, 2900, 1.5), (1170, 2000, 0.1)]
-    items, lines = [], []
-    for seq, (item, (w, l, t)) in enumerate(zip(nonghyup.items(), dims), start=1):
-        items.append(dict(project_code=code, seq=seq, name=item.name, equipment_type="AGV", width_mm=w, length_mm=l, payload_ton=t, quantity=item.quantity))
-        for n, line in enumerate(item.lines, start=1):
-            lines.append(dict(project_code=code, item_seq=seq, category=line.category, seq=n, name=line.name, spec=line.spec,
-                              unit=line.unit, quantity=line.quantity, unit_price=line.unit_price, excluded=line.excluded, labor_kind=line.labor_kind))
-    return write_book({
-        "프로젝트": [dict(project_code=code, name="농협 사료 AGV", customer="러셀로보틱스", industry="사료/물류", install_overseas=False,
-                      install_included=False, electrical_included=False, free_issue=True, order_date=date(2026, 6, 22), requested_days=200, status="active")],
-        "품목": items,
-        "견적": [dict(project_code=code, quote_date=date(2026, 6, 17), total_amount=460_000_000, delivery_days=200)],
-        "견적내역": lines,
-    })
-
-
 def test_nonghyup_quote_loads_and_matches(db):
-    result = load(db, nonghyup_book())
+    result = load(db, nonghyup.standard_book())
     assert result.loaded and not result.warnings  # 계산 금액이 460,000,000과 같다
     p = db.scalar(select(Project).where(Project.project_code == "RBTS-PN-26-003"))
     assert [i.quantity for i in p.items] == [6, 4, 2] and len(p.quotes[0].lines) == 45  # 품목당 재료 6 + 인건비 7 + 운송 2

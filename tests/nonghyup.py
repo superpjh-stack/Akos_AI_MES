@@ -1,6 +1,11 @@
 """농협사료 AGV 견적서(260617)의 내역. 견적서 PDF 3~5쪽에서 옮겨 적었다."""
 
+from datetime import date
+
 from app.core.quote_calc import Item, Line
+from app.ingest.standard import write_book
+
+PROJECT_CODE = "RBTS-PN-26-003"
 
 EXCLUDED_LABOR = [
     ("설치 인건비", "install"),
@@ -77,3 +82,22 @@ def items():
         + _transport(),
     )
     return [bulk, finished, micro]
+
+
+def standard_book() -> bytes:
+    """농협사료 견적서를 표준 양식 행으로 옮긴 것."""
+    code = PROJECT_CODE
+    dims = [(2100, 4000, 3.0), (1546, 2900, 1.5), (1170, 2000, 0.1)]
+    item_rows, lines = [], []
+    for seq, (item, (w, l, t)) in enumerate(zip(items(), dims), start=1):
+        item_rows.append(dict(project_code=code, seq=seq, name=item.name, equipment_type="AGV", width_mm=w, length_mm=l, payload_ton=t, quantity=item.quantity))
+        for n, line in enumerate(item.lines, start=1):
+            lines.append(dict(project_code=code, item_seq=seq, category=line.category, seq=n, name=line.name, spec=line.spec,
+                              unit=line.unit, quantity=line.quantity, unit_price=line.unit_price, excluded=line.excluded, labor_kind=line.labor_kind))
+    return write_book({
+        "프로젝트": [dict(project_code=code, name="농협 사료 AGV", customer="러셀로보틱스", industry="사료/물류", install_overseas=False,
+                      install_included=False, electrical_included=False, free_issue=True, order_date=date(2026, 6, 22), requested_days=200, status="active")],
+        "품목": item_rows,
+        "견적": [dict(project_code=code, quote_date=date(2026, 6, 17), total_amount=460_000_000, delivery_days=200)],
+        "견적내역": lines,
+    })
