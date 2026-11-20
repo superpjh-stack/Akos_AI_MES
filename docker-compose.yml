@@ -1,0 +1,39 @@
+# 사업계획서의 구성(PostgreSQL + pgvector, FastAPI, Streamlit)을 컨테이너로 띄운다.
+#   docker compose up --build
+# 2026-11-20 기준: 개발 PC의 Docker가 꺼져 있어 이 파일로 띄워 보는 확인은 하지 못했다. 로컬 실행(run.sh)은 확인했다.
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: acos_estimate
+      POSTGRES_USER: acos
+      POSTGRES_PASSWORD: ${ACOS_DB_PASSWORD:-acos-local-only}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U acos -d acos_estimate"]
+      interval: 5s
+      retries: 10
+  api:
+    build: .
+    command: sh -c "python -m scripts.setup_data && uvicorn app.api.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      ACOS_DATABASE_URL: postgresql+psycopg://acos:${ACOS_DB_PASSWORD:-acos-local-only}@db:5432/acos_estimate
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+  ui:
+    build: .
+    command: streamlit run app/ui/main.py --server.address 0.0.0.0 --server.port 8501 --browser.gatherUsageStats false
+    environment:
+      ACOS_API_URL: http://api:8000/api
+    depends_on:
+      - api
+    ports:
+      - "8501:8501"
+volumes:
+  dbdata:
