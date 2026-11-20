@@ -157,6 +157,7 @@ class BomLine(Common, Base):
     note: Mapped[str | None] = mapped_column(Text)
 
     project: Mapped[Project] = relationship(back_populates="bom_lines")
+    item: Mapped["ProjectItem | None"] = relationship()
 
 
 class Settlement(Common, Base):
