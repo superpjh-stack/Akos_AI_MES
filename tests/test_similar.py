@@ -110,6 +110,20 @@ def test_suggest_scaling_rules(db):
     assert no_size["basis"]["scale"] == 1.0 and {l["name"]: l for l in no_size["lines"]}["FRAME PART"]["unit_price"] == 8_750_000
 
 
+def test_same_size_item_is_copied_without_rounding(db):
+    """크기가 같은 품목은 금액을 한 푼도 바꾸지 않는다. (검증 때 찾은 결함: 1,007,143원이 1,010,000원이 되어 견적금액이 6,400원 어긋났다)"""
+    from app.core.quote_calc import Item, Line, QuoteParams, calc_quote
+
+    standard.load(db, nonghyup.standard_book())
+    items = []
+    for original, (w, l, t) in zip(nonghyup.items(), nonghyup.DIMS):
+        s = S.suggest_lines(db, "AGV", w, l, t, original.quantity)
+        assert s["basis"]["item_name"] == original.name and s["basis"]["scale"] == 1.0
+        items.append(Item(original.name, original.quantity, [Line(x["category"], x["name"], x["quantity"], x["unit_price"], excluded=x["excluded"]) for x in s["lines"]]))
+    assert {x["name"]: x for x in S.suggest_lines(db, "AGV", 1170, 2000, 0.1, 2)["lines"]}["DUST COLLECTOR"]["unit_price"] == 1_007_143
+    assert calc_quote(items, QuoteParams()).total_amount == 460_000_000
+
+
 def test_suggest_returns_empty_when_no_candidate(db):
     standard.load(db, nonghyup.standard_book())
     assert S.suggest_lines(db, "Lifter", 2000, 2000, 1.0, 2) == {"lines": [], "basis": None}

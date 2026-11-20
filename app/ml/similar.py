@@ -141,10 +141,11 @@ def suggest_lines(session: Session, equipment_type: str, width_mm: int | None, l
     for line in sorted(best["lines"], key=lambda l: l.seq):
         quantity_out, price, spec = float(line.quantity or 0), line.unit_price, line.spec
         if line.category == "material":
-            price = int(round(line.unit_price * scale**MATERIAL_EXP / 10_000) * 10_000)
+            if scale != 1.0:  # 크기가 같으면 기준 품목의 금액을 그대로 준다 (만 원 단위로 맞추면 원래 금액이 달라진다)
+                price = int(round(line.unit_price * scale**MATERIAL_EXP / 10_000) * 10_000)
             if new_spec and spec and "W×" in spec:
                 spec = new_spec
-        elif line.category == "labor" and line.labor_kind in ("fabrication", "assembly") and not line.excluded:
+        elif line.category == "labor" and line.labor_kind in ("fabrication", "assembly") and not line.excluded and scale != 1.0:
             quantity_out = _round_half(quantity_out * scale**MD_EXP)
         lines.append({"category": line.category, "name": line.name, "spec": spec, "unit": line.unit,
                       "quantity": quantity_out, "unit_price": price, "excluded": line.excluded, "labor_kind": line.labor_kind})
