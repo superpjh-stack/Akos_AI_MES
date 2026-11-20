@@ -2,7 +2,7 @@
 
 ## 지금
 - 단계: 3 개발 (2단계 통과: 설계 문서 6종 완성, 견적 작성 화면 시안이 실제로 뜸)
-- 다음 작업: T3 DB 표와 초기화 스크립트 (`docs/구현계획.md` 참조)
+- 다음 작업: T4 표준 적재 양식 만들기와 읽기 (`docs/구현계획.md` 참조)
 
 ## 끝낸 것
 - [사전] 사업계획서와 아코스 1차 제공 데이터 검토, 기획서 작성 — 확인: 농협사료 견적서 품목 단가 3종과 합계 460,000,000원을 계산 규칙으로 검산해 일치
@@ -16,8 +16,12 @@
 - [2 디자인] D5 화면 설계 `06-화면.md`, 견적 작성 시안 `app/ui/prototype.py` — 확인: 시안을 띄워 Chrome으로 캡처(`docs/설계/img/` 2장). 헤드리스 실행에서 예외 0건, 견적금액 460,000,000원 표시, 예측 실행 후 지표 4개 표시, 확정 전 엑셀 버튼 2개 잠김 → 확정 후 풀림
 - [3 개발] T1 프로젝트 뼈대: `pyproject.toml`, `uv.lock`, `app/config.py`, 패키지 폴더 — 확인: `uv sync` 후 주요 라이브러리 import 성공, `.venv/bin/pytest` 2 passed, `data/real`·`data/models`·`.venv`가 git 제외됨
 - [3 개발] T2 견적 계산 엔진 `app/core/quote_calc.py` — 확인: 테스트를 먼저 써서 실패 확인 후 구현, `.venv/bin/pytest` 13 passed. 농협사료 품목 단가 40,432,000 / 35,280,000 / 38,144,000과 견적금액 460,000,000 일치 (완료 기준 ①의 계산 부분)
+- [3 개발] T3 DB 표 12개 `app/db/models.py`, 초기화 `app/db/session.py`, 테스트 DB 픽스처 — 확인: `.venv/bin/pytest` 19 passed, `python -m app.db.session`으로 `acos_estimate`에 표 12개와 분류 11건 생성(psql로 확인)
 
 ## 결정
+- 로컬 PostgreSQL에 DB 2개를 만듦: `acos_estimate`(개발), `acos_estimate_test`(테스트, 실행마다 표 재생성)
+- 테스트는 테스트마다 트랜잭션을 되돌려 서로 영향을 주지 않게 함
+- 표 변경 관리 도구(마이그레이션)는 쓰지 않음 — 지금은 `create_all`로 충분. 운영 배포 때 필요
 - 금액 반올림은 Decimal 사사오입 — 부동소수 오차로 1원이 어긋나지 않게
 - 농협사료 견적 내역은 `tests/nonghyup.py`에 두고 이후 적재·출력 테스트에서 함께 씀
 - 의존성은 uv 프로젝트(`pyproject.toml` + `uv.lock`)로 고정. 실행은 `.venv/bin/...` 또는 `uv run`
