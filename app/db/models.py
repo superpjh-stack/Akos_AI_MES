@@ -86,6 +86,9 @@ class Quote(Common, Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     confirmed_by: Mapped[str | None] = mapped_column(Text)
+    cover_title: Mapped[str | None] = mapped_column(Text)
+    # 확정 시점의 견적 전체(품목·내역·금액). 확정 뒤에 품목이 바뀌어도 확정한 숫자가 바뀌지 않게 한다.
+    snapshot: Mapped[dict | None] = mapped_column(JSONB)
 
     project: Mapped[Project] = relationship(back_populates="quotes")
     lines: Mapped[list["QuoteLine"]] = relationship(

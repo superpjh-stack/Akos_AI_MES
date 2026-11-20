@@ -20,7 +20,7 @@ def test_all_normal():
     (900, 950, "정상"),    # 마진 10% = 목표 (경계는 정상)
     (901, 950, "주의"),    # 마진이 목표 미만
     (850, 1000, "정상"),   # 범위 상한 기준 마진 0 (경계는 정상)
-    (850, 1001, "위험"),   # 범위 상한 기준 마진이 0 미만
+    (850, 1001, "주의"),   # 범위 상한 기준 마진이 0 미만 (적자 가능성)
     (1001, 1100, "위험"),  # 예상 마진이 0 미만
 ])
 def test_profit_boundaries(cost_pred, cost_high, expected):
@@ -48,7 +48,7 @@ def test_gap_boundaries(cost_pred, expected):  # 양식 산출 900의 ±15%는 7
 
 def test_overall_is_the_worst_item():
     assert grade(days_pred=201, days_low=200)["overall"] == "주의"
-    assert grade(cost_pred=850, cost_high=1001, days_pred=201, days_low=200)["overall"] == "위험"
+    assert grade(cost_pred=1001, cost_high=1100, days_pred=201, days_low=200)["overall"] == "위험"
 
 
 def test_thresholds_are_configurable():

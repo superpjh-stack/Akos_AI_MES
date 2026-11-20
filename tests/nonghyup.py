@@ -101,3 +101,24 @@ def standard_book() -> bytes:
         "견적": [dict(project_code=code, quote_date=date(2026, 6, 17), total_amount=460_000_000, delivery_days=200)],
         "견적내역": lines,
     })
+
+
+DIMS = [(2100, 4000, 3.0), (1546, 2900, 1.5), (1170, 2000, 0.1)]
+
+
+def api_body() -> dict:
+    """농협사료 견적을 API의 견적 입력 형식으로."""
+    body_items = []
+    for item, (w, l, t) in zip(items(), DIMS):
+        body_items.append({
+            "name": item.name, "equipment_type": "AGV", "width_mm": w, "length_mm": l, "payload_ton": t,
+            "quantity": item.quantity,
+            "lines": [{"category": x.category, "name": x.name, "spec": x.spec, "unit": x.unit, "quantity": x.quantity,
+                       "unit_price": x.unit_price, "excluded": x.excluded, "labor_kind": x.labor_kind} for x in item.lines],
+        })
+    return {
+        "project": {"name": "농협 사료 AGV", "customer": "러셀로보틱스", "industry": "사료/물류", "install_overseas": False,
+                    "install_included": False, "electrical_included": False, "free_issue": True, "requested_days": 200},
+        "items": body_items, "delivery_days": 200,
+        "remarks": "1)견적이외의 항목제외\n2)전장, 제어 공사 제외\n3)사급품: 구동유닛, 케스타, 배터리, 센서류, 엑추에이터, 세이프티범퍼",
+    }

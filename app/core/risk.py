@@ -19,11 +19,12 @@ def assess(quote_amount: int, cost_pred: float, cost_high: float, formula_cost: 
         conservative = (quote_amount - cost_high) / quote_amount
         if margin < 0:
             profit, reasons["profit"] = DANGER, f"예상 마진이 {margin:.1%}로 적자입니다."
-        elif conservative < 0:
-            profit = DANGER
-            reasons["profit"] = f"예상 마진은 {margin:.1%}이지만 예측 범위 상한에서는 {conservative:.1%}로 적자입니다."
         elif margin < target_margin:
             profit, reasons["profit"] = CAUTION, f"예상 마진 {margin:.1%}가 목표 {target_margin:.0%}보다 낮습니다."
+        elif conservative < 0:
+            # 범위 상한은 과거 10건 중 1건꼴로 넘는 값이다. 적자 가능성이 있다는 뜻이지 적자가 예상된다는 뜻은 아니다.
+            profit = CAUTION
+            reasons["profit"] = f"예상 마진은 {margin:.1%}이지만 원가가 예측 범위 상한까지 오르면 {conservative:.1%}로 적자입니다."
         else:
             profit, reasons["profit"] = OK, f"예상 마진 {margin:.1%}가 목표 {target_margin:.0%} 이상입니다."
     else:
