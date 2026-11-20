@@ -122,3 +122,14 @@ def test_real_stage_can_drop_synthetic(db):
     assert with_synth.metrics["split"] == {"train": 28 + 30, "val": 6, "test": 6} and with_synth.eval_data == "real"
     only_real = T.train(db, include_synthetic=False)
     assert (only_real.n_real, only_real.n_synthetic) == (40, 0) and only_real.metrics["split"]["train"] == 28
+
+
+def test_model_file_from_command_line_loads_elsewhere(tmp_path):
+    """`python -m app.ml.train`으로 저장한 것과 같은 방식의 파일을 다른 프로세스가 읽을 수 있어야 한다."""
+    import pickle
+
+    bundle = T.ModelBundle([], T.Ensemble("cost"), T.Ensemble("days"), {}, {})
+    assert pickle.dumps(bundle).count(b"__main__") == 0
+    source = open(T.__file__, encoding="utf-8").read()
+    tail = source[source.index('if __name__ == "__main__":'):]
+    assert "from app.ml.train import main" in tail and "train(" not in tail.replace("app.ml.train", "")

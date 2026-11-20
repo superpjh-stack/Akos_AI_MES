@@ -276,7 +276,7 @@ def active_model(session: Session) -> ModelVersion | None:
     return session.scalar(select(ModelVersion).where(ModelVersion.is_active))
 
 
-if __name__ == "__main__":
+def main() -> None:
     from app.db.session import init_db, session_scope
 
     init_db()
@@ -294,3 +294,11 @@ if __name__ == "__main__":
         print("  예측 범위:", m["intervals"])
         for t in ("cost", "days"):
             print(f"  중요 변수({t}):", [F.label(k) for k in list(m["importance"][t])[:6]])
+
+
+if __name__ == "__main__":
+    # 모듈로 다시 불러 실행한다. 여기서 바로 학습하면 모델 파일에 클래스가 __main__ 소속으로 저장되어
+    # API나 화면에서 그 파일을 읽지 못한다.
+    from app.ml.train import main as _main
+
+    _main()
