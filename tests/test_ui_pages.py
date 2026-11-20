@@ -10,6 +10,7 @@ from app import config
 from app.ingest.standard import build_template
 from app.synth.generate import load_synthetic
 from app.ui import api
+from app.ui.common import NOTICE as NOTICE_TEXT
 from tests import nonghyup
 
 warnings.filterwarnings("ignore")
@@ -114,3 +115,83 @@ def test_settlement_form_makes_project_learnable(ui):
     assert any("이제 학습에 쓰입니다" in i.value and "실제 프로젝트 1건" in i.value and "실제 10건이 되면" in i.value for i in at.info)
     detail = ui.get(f"/api/projects/{q['project_id']}").json()
     assert detail["status"] == "done" and detail["learnable"] is True and detail["settlement"]["actual_cost"] == 338_000_000
+
+
+def metric(at):
+    return {m.label: m.value for m in at.metric}
+
+
+def test_profitability_empty_then_with_risky_quote(ui, db):
+    at = run("profitability.py")
+    assert metric(at)["견적 건수"] == "0건" and metric(at)["단축률"] == "-"
+    infos = " ".join(i.value for i in at.info)
+    assert "견적이 아직 없습니다" in infos and "도입 전 평균 견적 소요시간" in infos and "완료된 실제 프로젝트가 없습니다" in infos
+
+    load_synthetic(db, count=60)
+    ui.post("/api/models/train", json={})
+    ui.put("/api/settings", json={"baseline_quote_minutes": 240})
+    q = ui.post("/api/quotes", json=nonghyup.api_body() | {"nego_amount": 150_000_000}).json()
+    p = ui.post(f"/api/quotes/{q['id']}/predict").json()
+    ui.post(f"/api/quotes/{q['id']}/confirm", json={"confirmed_by": "홍길동"})
+    ui.put(f"/api/projects/{q['project_id']}/settlement", json={"actual_cost": 330_000_000, "delivered_date": "2027-01-20", "order_date": "2026-06-22"})
+
+    at = run("profitability.py")
+    m = metric(at)
+    assert m["견적 건수"] == "1건" and m["견적금액 합"] == "310.0 백만" and m["주의·위험 견적"] == "1건"  # 가상 60건은 집계하지 않는다
+    assert m["평균 예상 마진"] == f"{p['margin']['expected']:.1%}" and m["도입 전 기준"] == "240분" and m["단축률"].endswith("%")
+    assert "가상 데이터 학습 모델" in at.warning[0].value
+    tables = [d.value for d in at.dataframe]
+    assert list(tables[0].columns)[0] == "산업군" and tables[0].iloc[0]["산업군"] == "사료/물류"
+    assert tables[1].iloc[0]["프로젝트ID"] == q["project"]["project_code"] and tables[1].iloc[0]["사유"]
+    assert tables[2].iloc[0]["실제 원가"] == 330_000_000 and "synthetic" in tables[2].iloc[0]["모델"]
+    at.radio[0].set_value("주 설비유형").run()
+    assert not at.exception and at.dataframe[0].value.iloc[0]["주 설비유형"] == "AGV"
+
+
+def test_models_page_generate_train_and_notice(ui):
+    at = run("models.py")
+    assert NOTICE_TEXT in at.warning[0].value and metric(at)["지금 단계"] == "가상 단계"
+    assert any("운영 중인 모델이 없습니다" in i.value for i in at.info)
+    assert button(at, "재학습 실행").disabled and any("30건 이상이어야" in c.value for c in at.caption)
+    button(at, "가상 프로젝트 300건 만들기").click().run()
+    assert not at.exception and metric(at)["학습 가능 · 가상"] == "300건"
+    assert not [b for b in at.button if b.label == "가상 프로젝트 300건 만들기"]
+    button(at, "재학습 실행").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert NOTICE_TEXT in at.warning[0].value  # 가상 단계에서는 안내문이 계속 보인다
+    header = next(m.value for m in at.markdown if m.value.startswith("**v1**"))
+    assert "가상 단계" in header and "실제 0건 / 가상 300건" in header and "평가 자료 **가상** 45건" in header
+    table = at.dataframe[0].value
+    assert set(table["판정"]) == {"가상 기준"} and len(table) == 6 and "원가 MAPE (%)" in list(table["지표"])
+    assert any("기준선" in c.value for c in at.caption) and any("가상 데이터 생성 규칙의 요인" in c.value for c in at.caption)
+    history = at.dataframe[-1].value
+    assert list(history["버전"]) == ["v1"] and history.iloc[0]["운영"] == "●" and history.iloc[0]["평가 자료"] == "가상"
+
+
+def test_models_page_expert_factors_rollback_and_settings(ui, db):
+    load_synthetic(db, count=40)
+    ui.post("/api/models/train", json={})
+    ui.post("/api/models/train", json={})
+    at = run("models.py")
+    assert list(at.dataframe[-1].value["버전"]) == ["v2", "v1"]
+    at.multiselect[0].set_value(["재료비", "총 공수(M/D)"])
+    at.multiselect[1].set_value(["총 공수(M/D)"])
+    next(b for b in at.button if b.label == "전문가 변수 저장").click().run()
+    assert not at.exception
+    saved = ui.get("/api/models/expert-factors").json()
+    assert saved["cost"] == ["material_amount", "md_total"] and saved["days"] == ["md_total"]
+    assert any("전문가가 고른 변수를 기준으로" in c.value for c in at.caption)
+    assert at.multiselect[0].value == ["재료비", "총 공수(M/D)"]
+
+    button(at, "이 버전을 운영 모델로").click().run()
+    assert ui.get("/api/models/active").json()["version"] == 1 and list(at.dataframe[-1].value["운영"]) == ["", "●"]
+
+    numbers = {n.label: n for n in at.number_input}
+    numbers["목표 마진 (%)"].set_value(12.0)
+    numbers["도입 전 평균 견적 소요시간 (분)"].set_value(240.0)
+    {t.label: t for t in at.text_input}["담당자 (부서/성명)"].set_value("기술영업 담당")
+    next(b for b in at.button if b.label == "기준정보 저장").click().run()
+    assert not at.exception and any("저장했습니다" in s.value for s in at.success)
+    s = ui.get("/api/settings").json()
+    assert s["target_margin"] == pytest.approx(0.12) and s["baseline_quote_minutes"] == 240 and s["company"]["contact"] == "기술영업 담당"
+    assert s["profit_rate"] == pytest.approx(0.07)
