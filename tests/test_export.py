@@ -120,7 +120,7 @@ def test_internal_file_has_labelled_report(client, db):
     ws = wb["원가·납기 리포트"]
     text = " | ".join(str(c.value) for c in cells(ws))
     assert ws["A1"].value == "사내용 — 고객 제출 금지" and SYNTHETIC_NOTICE in text
-    assert "실제 0건 / 가상 60건" in text and "홍길동" in text
+    assert "실제 0건 / 가상 60건" in text and "테스트 관리자 (test-admin)" in text
     assert row_of(ws, "예측 원가")[:1] == [prediction["cost"]["pred"]] and row_of(ws, "양식 산출 원가") == [410_714_286]
     assert row_of(ws, "예측 소요일수")[0] == prediction["days"]["pred"]
     codes = [s["project_code"] for s in prediction["similar"]]
@@ -147,3 +147,18 @@ def test_export_uses_frozen_numbers_after_revision(client):
     _, wb = download(client, qid)
     assert wb.sheetnames == ["표지", "공사견적서", "집계표1", "집계표2", "집계표3"]
     assert row_of(wb["공사견적서"], "합 계 (원)") == [460_000_000]
+
+
+def test_synthetic_quote_and_user_text_are_identified_in_workbook(client, db):
+    from sqlalchemy import select
+    from app.db.models import Quote
+
+    load_synthetic(db, count=1)
+    synthetic = db.scalar(select(Quote).where(Quote.is_synthetic))
+    _, wb = download(client, synthetic.id)
+    assert wb['표지']['A22'].value == '가상 데이터 · 참고용 견적'
+
+    quote_id = confirmed_quote(client, cover_title='=1+1')
+    _, wb = download(client, quote_id)
+    title = wb['표지']['A10']
+    assert title.value == '=1+1' and title.data_type == 's'

@@ -49,7 +49,7 @@ def judge(metrics: dict, eval_data: str) -> dict:
         if value is None:
             verdict = "계산 안 됨"
         elif eval_data != "real":
-            verdict = "가상 기준"
+            verdict = {"mixed": "혼합 기준", "synthetic": "가상 기준"}.get(eval_data, "평가 자료 미확인")
         else:
             verdict = "달성" if (value <= goal if op == "<=" else value >= goal) else "미달"
         out[key] = {"label": label, "value": value, "goal": f"{'≤' if op == '<=' else '≥'} {goal:g}", "verdict": verdict}

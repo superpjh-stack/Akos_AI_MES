@@ -89,3 +89,40 @@ def test_load_keeps_real_projects(db):
     assert real is not None and len(real.quotes[0].lines) == 45
     assert db.scalar(select(func.count()).select_from(QuoteLine).where(~QuoteLine.is_synthetic)) == 45
     assert db.scalar(select(func.count()).select_from(BomLine).where(~BomLine.is_synthetic)) == 0
+
+
+def test_rebuild_removes_synthetic_process_records_and_preserves_real_history(client, db):
+    from app.db.models import OperationAudit
+    from app.db.workspace_models import MaterialUsage, ProcessResult, WorkCondition, WorkPlan
+    from tests.test_platform import new_project, order, receipt
+    from tests.test_workspace_process import BASE, create, plan_data, result_data
+
+    real = new_project(client, 'REAL-PROCESS')
+    virtual = new_project(client, 'VIRTUAL-PROCESS', synthetic=True)
+    real_plan = create(client, 'plans', plan_data(real))
+    virtual_plan = create(client, 'plans', plan_data(virtual))
+    result = create(client, 'results', result_data(virtual, plan_id=virtual_plan['id']))
+    po = order(client, virtual).json()['id']
+    receipt(client, po, '5')
+    receipt_row = client.get(f'{BASE}/receipts', params={'project_id': virtual, 'include_synthetic': True}).json()['items'][0]
+    create(client, 'material-usages', dict(
+        project_id=virtual, receipt_id=receipt_row['id'], result_id=result['id'], quantity='2', unit='EA',
+    ))
+    standards = '/api/workspace/master/standards'
+    standard = client.post(standards, json=dict(
+        code='SYNTH-STD', process_code='ASSEMBLY', product_code='P01',
+        ordered_steps=[{'instruction': '조립'}], effective_on='2026-12-01',
+    )).json()
+    assert client.post(f"{standards}/{standard['id']}/approve", json={'version': standard['version']}).status_code == 200
+    settings = dict(project_id=virtual, process_code='ASSEMBLY', parameter='속도', value=2, unit='rpm',
+                    applied_on='2026-12-05', standard_id=standard['id'])
+    condition = create(client, 'conditions', settings)
+    assert client.put(f"{BASE}/conditions/{condition['id']}", json=settings | {
+        'value': 3, 'version': condition['version'],
+    }).status_code == 200
+    assert client.delete(f'/api/projects/{real}').status_code == 409
+    assert load_synthetic(db, replace=True, count=1) == 1
+    assert list(db.scalars(select(WorkPlan.id))) == [real_plan['id']]
+    for model in (ProcessResult, MaterialUsage, WorkCondition):
+        assert db.scalar(select(func.count()).select_from(model)) == 0
+    assert set(db.scalars(select(OperationAudit.project_id))) == {real}

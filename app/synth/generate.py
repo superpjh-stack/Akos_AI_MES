@@ -14,7 +14,11 @@ from sqlalchemy.orm import Session
 
 from app import config
 from app.core.quote_calc import Item, Line, QuoteParams, calc_quote
-from app.db.models import BomLine, Budget, Project, ProjectItem, Quote, QuoteLine, Settlement
+from app.db.models import (
+    BomLine, Budget, FatResult, GoodsReceipt, OperationAudit, Project, ProjectItem, PurchaseOrder,
+    Quote, QuoteLine, Settlement,
+)
+from app.db.workspace_models import SYNTHETIC_RESET_MODELS
 
 NOISE_COST = 0.06  # 정산 원가 잡음 (로그정규 표준편차)
 NOISE_DAYS = 0.04  # 소요일수 잡음 (정규 표준편차)
@@ -303,6 +307,13 @@ def load_synthetic(session: Session, replace: bool = False, seed: int = config.S
     if existing and not replace:
         raise ValueError(f"가상 프로젝트가 이미 {existing}건 있습니다. 다시 만들려면 replace를 선택하세요")
     if existing:
+        synthetic_projects = select(Project.id).where(Project.is_synthetic)
+        for model in SYNTHETIC_RESET_MODELS:
+            session.execute(delete(model).where(model.project_id.in_(synthetic_projects)))
+        synthetic_orders = select(PurchaseOrder.id).where(PurchaseOrder.project_id.in_(synthetic_projects))
+        session.execute(delete(GoodsReceipt).where(GoodsReceipt.purchase_id.in_(synthetic_orders)))
+        for model in (PurchaseOrder, FatResult, OperationAudit):
+            session.execute(delete(model).where(model.project_id.in_(synthetic_projects)))
         session.execute(delete(Project).where(Project.is_synthetic))
         session.flush()
     session.add_all(p for p, _ in generate(seed, count))

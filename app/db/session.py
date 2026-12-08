@@ -7,6 +7,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import config
+from app.db.migrations import apply_migrations
 from app.db.models import Base, Code
 
 
@@ -18,14 +19,18 @@ def ensure_database(url: str) -> bool:
         with admin.connect() as conn:
             exists = conn.execute(text("select 1 from pg_database where datname = :n"), {"n": target.database}).scalar()
             if not exists:
-                conn.execute(text(f'create database "{target.database}"'))
+                name = conn.dialect.identifier_preparer.quote(target.database)
+                conn.execute(text(f'create database {name}'))
             return not exists
     finally:
         admin.dispose()
 
 
 def make_engine(url: str | None = None):
-    return create_engine(url or config.DATABASE_URL, pool_pre_ping=True)
+    target = make_url(url or config.DATABASE_URL)
+    if target.get_backend_name() != 'postgresql':
+        raise ValueError('ACOS requires PostgreSQL; SQLite and in-memory databases are not supported.')
+    return create_engine(target, pool_pre_ping=True)
 
 
 def seed_codes(session: Session) -> None:
@@ -39,9 +44,10 @@ def seed_codes(session: Session) -> None:
 def init_db(url: str | None = None):
     """DB와 표를 만들고 분류 목록을 넣는다. 여러 번 불러도 된다."""
     url = url or config.DATABASE_URL
-    ensure_database(url)
+    if config.CREATE_DATABASE:
+        ensure_database(url)
     engine = make_engine(url)
-    Base.metadata.create_all(engine)
+    apply_migrations(engine)
     with Session(engine) as session:
         seed_codes(session)
         session.commit()

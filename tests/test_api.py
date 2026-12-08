@@ -72,7 +72,7 @@ def test_confirm_locks_quote_and_gates_export(client):
     assert err(client.get(f"/api/quotes/{qid}/export")) == (409, "quote_not_confirmed")  # 확정 전에는 출력되지 않는다
     assert err(client.post(f"/api/quotes/{qid}/confirm", json={"confirmed_by": "  "})) == (400, "validation")
     done = client.post(f"/api/quotes/{qid}/confirm", json={"confirmed_by": "홍길동"}).json()
-    assert done["status"] == "confirmed" and done["confirmed_by"] == "홍길동" and done["minutes"] is not None
+    assert done["status"] == "confirmed" and done["confirmed_by"] == "테스트 관리자 (test-admin)" and done["minutes"] is not None
     assert done["totals"]["total_amount"] == 460_000_000
     assert err(client.put(f"/api/quotes/{qid}", json=nonghyup.api_body())) == (409, "quote_confirmed")
     assert err(client.post(f"/api/quotes/{qid}/confirm", json={"confirmed_by": "홍길동"})) == (409, "quote_confirmed")
@@ -236,3 +236,269 @@ def test_analytics(client, db):
     pva = client.get("/api/analytics/prediction-vs-actual").json()
     assert len(pva) == 1 and pva[0]["actual_cost"] == 330_000_000 and pva[0]["model_stage"] == "synthetic"
     assert pva[0]["cost_error"] == pytest.approx((p["cost"]["pred"] - 330_000_000) / 330_000_000)
+
+
+def test_estimate_selection_searches_beyond_first_hundred_and_filters_synthetic(client, db):
+    from app.db.models import Project, Quote
+
+    for i in range(102):
+        db.add(Project(project_code=f'PAGING-{i:03}', name=f'Pagination {i}', customer='Test', industry='기타',
+                       quotes=[Quote(version=1, status='draft')]))
+    db.flush()
+    quotes = client.get('/api/quotes?page=2&page_size=100').json()
+    assert quotes['total'] == 102
+    assert [r['project_code'] for r in quotes['items']] == ['PAGING-001', 'PAGING-000']
+    match = client.get('/api/quotes?page=1&q=PAGING-000&version=1&status=draft').json()
+    assert match['total'] == 1
+    assert client.get('/api/quotes?page=1&q=PAGING-000&version=2').json()['total'] == 0
+    assert client.get('/api/projects?summary=true&page=2&size=100&q=PAGING').json()['items'][-1]['project_code'] == 'PAGING-000'
+
+    q = new_quote(client)
+    load_synthetic(db, count=4)
+    real = client.get(f"/api/quotes/{q['id']}/similar?include_synthetic=false")
+    assert real.status_code == 200 and real.json() == []
+    results = client.get(f"/api/quotes/{q['id']}/similar?include_synthetic=true").json()
+    assert results and all(row['is_synthetic'] for row in results)
+    assert results[0]['quote_id'] and results[0]['comparison']
+    assert 'candidate' in results[0]['comparison'][0] and 'baseline' in results[0]['comparison'][0]
+
+    filtered = client.get(f"/api/analytics/prediction-vs-actual?project_id={q['project_id']}&include_unmatched=true").json()
+    assert len(filtered) == 1 and filtered[0]['actual_cost'] is None and filtered[0]['cost_pred'] is None
+    assert client.get('/api/analytics/profitability?start=2026-05-01&end=2026-04-01').status_code == 422
+    summary = client.get('/api/analytics/profitability?include_synthetic=true').json()['rows']
+    assert {row['is_synthetic'] for row in summary} == {False, True}
+
+
+def test_confirmed_quote_features_use_the_confirmed_revision(client):
+    q = new_quote(client)
+    quote_id = q['id']
+    assert client.post(f'/api/quotes/{quote_id}/confirm', json={'confirmed_by': 'manager'}).status_code == 200
+    revised = client.post(f'/api/quotes/{quote_id}/revise').json()
+    update = nonghyup.api_body()
+    update['items'][0]['quantity'] = 99
+    update['project']['requested_days'] = 1
+    assert client.put(f"/api/quotes/{revised['id']}", json=update).status_code == 200
+
+    original = client.get(f'/api/quotes/{quote_id}/predictions').json()
+    current = client.get(f"/api/quotes/{revised['id']}/predictions").json()
+    original_inputs = {row['key']: row['value'] for row in original['saved_inputs']}
+    current_inputs = {row['key']: row['value'] for row in current['saved_inputs']}
+    assert original_inputs['requested_days'] == 200 and current_inputs['requested_days'] == 1
+    assert original_inputs['total_units'] < current_inputs['total_units']
+
+
+def test_inference_persists_model_used_when_activation_changes(client, db, monkeypatch):
+    from types import SimpleNamespace
+    from app.db.models import ModelVersion, Prediction
+    from app.ml import predict
+    from sqlalchemy import select
+
+    q = new_quote(client)
+    a = ModelVersion(version=1, is_active=True, data_stage='real', eval_data='real')
+    b = ModelVersion(version=2, is_active=False, data_stage='real', eval_data='real')
+    db.add_all([a, b])
+    db.flush()
+
+    def load_selected(model):
+        assert model.id == a.id
+        model.is_active = False
+        b.is_active = True
+        db.flush()
+        return SimpleNamespace(
+            columns=[], cost=SimpleNamespace(predict=lambda x: [123]),
+            days=SimpleNamespace(predict=lambda x: [40]), intervals={'cost': (1, 1), 'days': (0, 0)},
+        )
+
+    monkeypatch.setattr(predict, 'get_bundle', load_selected)
+    monkeypatch.setattr(predict, '_factors', lambda *args: [])
+    response = client.post(f"/api/quotes/{q['id']}/predict")
+    assert response.status_code == 200, response.text
+    assert response.json()['model']['version'] == 1
+    assert response.json()['cost']['pred'] == 123
+    assert db.scalar(select(Prediction)).model_version_id == a.id
+
+
+def _add_test_prediction(db, quote, *, requested_days):
+    from app.db.models import ModelVersion, Prediction, Quote
+    from sqlalchemy import select
+
+    model = db.scalar(select(ModelVersion))
+    if model is None:
+        model = ModelVersion(version=1, data_stage='real', eval_data='real')
+    row = Prediction(
+        quote=db.get(Quote, quote['id']), model_version=model, cost_pred=400_000_000, cost_low=390_000_000,
+        cost_high=410_000_000, days_pred=40, days_low=35, days_high=45,
+        formula_cost=quote['totals']['formula_cost'], margin_rate=.05,
+        risk={'overall': '주의', 'profit': '주의', 'margin': .05, 'quote_amount': quote['totals']['total_amount'],
+              'requested_days': requested_days, 'reasons': {'profit': '목표 마진 미달'}},
+        features={'requested_days': requested_days},
+    )
+    db.add(row)
+    db.flush()
+    return row.id
+
+
+def test_saved_edit_invalidates_current_analytics_projection(client, db):
+    q = new_quote(client)
+    qid = q['id']
+    run = _add_test_prediction(db, q, requested_days=200)
+    assert client.get('/api/analytics/profitability').json()['rows'][0]['predicted'] == 1
+    assert len(client.get('/api/analytics/risky-quotes').json()) == 1
+
+    update = nonghyup.api_body()
+    update['project']['requested_days'] = 70
+    assert client.put(f'/api/quotes/{qid}', json=update).json()['prediction_stale'] is True
+    assert client.get('/api/analytics/profitability').json()['rows'][0]['predicted'] == 0
+    assert client.get('/api/analytics/risky-quotes').json() == []
+    row = client.get('/api/analytics/prediction-vs-actual?include_unmatched=true').json()[0]
+    assert row['prediction_state'] == 'stale'
+    assert row['cost_pred'] is None and row['expected_margin'] is None and row['days_pred'] is None
+    assert row['prediction_id'] == run
+    assert client.get(f'/api/quotes/{qid}/predictions').json()['items'][0]['id'] == run
+
+
+def test_actual_delivery_uses_frozen_revision_and_legacy_date_filter(client, db):
+    from datetime import date
+    from app.db.models import Quote
+
+    q = new_quote(client)
+    db.get(Quote, q['id']).quote_date = date(2026, 1, 1)
+    db.flush()
+    original = nonghyup.api_body()
+    original['project']['requested_days'] = 40
+    q = client.put(f"/api/quotes/{q['id']}", json=original).json()
+    original_run = _add_test_prediction(db, q, requested_days=40)
+    assert client.post(f"/api/quotes/{q['id']}/confirm", json={'confirmed_by': 'tester'}).status_code == 200
+
+    revised = client.post(f"/api/quotes/{q['id']}/revise").json()
+    update = nonghyup.api_body()
+    update['project']['requested_days'] = 70
+    db.get(Quote, revised['id']).quote_date = date(2026, 2, 2)
+    db.flush()
+    revised = client.put(f"/api/quotes/{revised['id']}", json=update).json()
+    _add_test_prediction(db, revised, requested_days=70)
+    response = client.put(f"/api/projects/{q['project_id']}/settlement", json={
+        'actual_cost': 300_000_000, 'order_date': '2026-02-01', 'delivered_date': '2026-03-23',
+    })
+    assert response.status_code == 200, response.text
+
+    for flag in ('', '&include_unmatched=true'):
+        rows = client.get('/api/analytics/prediction-vs-actual?start=2026-01-01&end=2026-01-31' + flag).json()
+        assert len(rows) == 1
+        assert rows[0]['quote_id'] == q['id'] and rows[0]['prediction_id'] == original_run
+        assert rows[0]['requested_days'] == 40 and rows[0]['actual_over_days'] == 10
+
+
+def test_signed_bom_inputs_and_summary_survive_draft_replacement(client, db):
+    from app.db.models import Quote
+
+    q = new_quote(client)
+    qid = q['id']
+    files = {'file': ('bom.xlsx', small_bom(), XLSX)}
+    mapping = {'sheet_map': json.dumps({'A호기': 2})}
+    assert client.post(f'/api/quotes/{qid}/bom', files=files, data=mapping).status_code == 200
+    assert client.post(f'/api/quotes/{qid}/confirm', json={'confirmed_by': 'tester'}).status_code == 200
+    denied = client.post(f'/api/quotes/{qid}/bom', files=files, data={'sheet_map': '{}'})
+    assert err(denied) == (409, 'quote_confirmed')
+    assert err(client.post(f'/api/quotes/{qid}/bom', files=files)) == (409, 'quote_confirmed')
+
+    revised = client.post(f'/api/quotes/{qid}/revise').json()
+    replacement = client.post(f"/api/quotes/{revised['id']}/bom", files=files, data={'sheet_map': '{}'})
+    assert replacement.status_code == 200, replacement.text
+    sealed = client.get(f'/api/quotes/{qid}').json()
+    saved = client.get(f'/api/quotes/{qid}/predictions').json()
+    inputs = {f['key']: f['value'] for f in saved['saved_inputs']}
+    assert inputs['bom_rows'] == 2 and inputs['has_bom'] == 1
+    assert sealed['bom']['rows'] == 2 and sealed['totals'] == q['totals']
+    assert client.get(f"/api/quotes/{revised['id']}").json()['bom']['rows'] == 0
+
+    # Older signed snapshots cannot assert evidence from the currently linked project BOM.
+    model = db.get(Quote, qid)
+    model.snapshot = {key: value for key, value in model.snapshot.items() if key != 'bom_evidence'}
+    db.flush()
+    assert client.post(f"/api/quotes/{revised['id']}/bom", files=files, data=mapping).status_code == 200
+    old = client.get(f'/api/quotes/{qid}').json()
+    assert old['bom']['state'] == 'unavailable' and old['bom']['rows'] is None
+    saved = client.get(f'/api/quotes/{qid}/predictions').json()
+    assert saved['saved_bom_state'] == 'unavailable'
+    assert {f['key']: f['value'] for f in saved['saved_inputs']}['has_bom'] is None
+    assert old['totals'] == q['totals'] and client.get(f'/api/quotes/{qid}/export').status_code == 200
+
+
+@pytest.mark.parametrize('future_revision', [False, True])
+def test_actual_margin_uses_revenue_effective_at_report_end(client, db, future_revision):
+    from datetime import date, datetime, timezone
+    from app.db.models import Budget, Quote
+
+    original = new_quote(client)
+    january = db.get(Quote, original['id'])
+    january.quote_date = date(2026, 1, 12)
+    confirmed = client.post(f"/api/quotes/{january.id}/confirm", json={'confirmed_by': 'tester'}).json()
+    january.confirmed_at = datetime(2026, 1, 16, tzinfo=timezone.utc)
+    db.flush()
+
+    draft = client.post(f"/api/quotes/{january.id}/revise").json()
+    february = db.get(Quote, draft['id'])
+    february.quote_date = date(2026, 2, 10)
+    db.flush()
+    changed = client.put(f"/api/quotes/{february.id}", json=nonghyup.api_body() | {'nego_amount': 200_000_000}).json()
+    assert changed['totals']['total_amount'] != confirmed['totals']['total_amount']
+    if future_revision:
+        # The February quote became effective at midnight on March 1 in Seoul.
+        second = client.post(f"/api/quotes/{february.id}/confirm", json={'confirmed_by': 'tester'})
+        assert second.status_code == 200, second.text
+        february.confirmed_at = datetime(2026, 2, 28, 15, tzinfo=timezone.utc)
+        db.flush()
+
+    actual_cost = 276_000_000
+    settlement = client.put(f"/api/projects/{original['project_id']}/settlement", json={
+        'actual_cost': actual_cost, 'order_date': '2026-01-16', 'delivered_date': '2026-02-26',
+    })
+    assert settlement.status_code == 200, settlement.text
+    base = '/api/analytics/prediction-vs-actual?include_unmatched=true'
+    feb_rows = client.get(base + '&start=2026-02-01&end=2026-02-28').json()
+    assert len(feb_rows) == 1 and feb_rows[0]['quote_id'] == february.id
+    assert feb_rows[0]['revenue'] == 460_000_000
+    assert feb_rows[0]['actual_margin'] == pytest.approx(.4)
+    if future_revision:
+        march_rows = client.get(base + '&start=2026-02-01&end=2026-03-01').json()
+        assert march_rows[0]['revenue'] == changed['totals']['total_amount']
+    else:
+        assert client.get(base).json()[0]['actual_margin'] == pytest.approx(.4)
+        january.project.budget = Budget(contract_amount=0)
+        db.flush()
+        zero = client.get(base + '&start=2026-02-01&end=2026-02-28').json()[0]
+        assert zero['revenue'] == 0 and zero['actual_margin'] is None
+        assert zero['revenue_basis'] == '계약금액'
+
+
+def test_current_settlement_uses_undated_standard_import_when_contract_amount_is_blank(client):
+    from app.ingest.standard import EXAMPLE, write_book
+
+    book = copy.deepcopy(EXAMPLE)
+    book["실행예산"][0]["contract_amount"] = None
+    files = {"file": ("standard.xlsx", write_book(book), XLSX)}
+    inserted = client.post("/api/ingest/standard", files=files)
+    assert inserted.status_code == 200, inserted.text
+
+    base = "/api/analytics/prediction-vs-actual?include_unmatched=true"
+    current = client.get(base).json()[0]
+    assert current["actual_cost"] == 47_700_000
+    assert current["revenue"] == 65_520_000
+    assert current["actual_margin"] == pytest.approx((65_520_000 - 47_700_000) / 65_520_000)
+    assert current["revenue_basis"] == "일괄 적재 확정 견적금액 (확정일 미확인)"
+    assert client.get(f"/api/quotes/{current['quote_id']}").json()["confirmed_at"] is None
+
+    historical = client.get(base + "&end=2025-12-31").json()[0]
+    assert historical["actual_cost"] == 47_700_000
+    assert historical["revenue"] is None and historical["actual_margin"] is None and historical["revenue_basis"] is None
+
+    revision = client.post(f"/api/quotes/{current['quote_id']}/revise").json()
+    changed = client.put(f"/api/quotes/{revision['id']}", json=revision | {"nego_amount": 1_000_000})
+    assert changed.status_code == 200, changed.text
+    signed = client.post(f"/api/quotes/{revision['id']}/confirm", json={"confirmed_by": "manager"}).json()
+    assert signed["confirmed_at"] is not None
+    assert signed["totals"]["total_amount"] != current["revenue"]
+    replacement = client.get(base).json()[0]
+    assert replacement["revenue"] == signed["totals"]["total_amount"]
+    assert replacement["revenue_basis"] == "확정 견적금액"

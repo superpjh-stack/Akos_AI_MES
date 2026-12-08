@@ -10,9 +10,15 @@ from fastapi import Body, Depends, FastAPI, File, Form, Query, Request, UploadFi
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import config
+from app.api.access import authorize
+from app.api.auth import router as auth_router
+from app.api.estimating import router as estimating_router
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from app.services import auth
 from app.db.models import Code, ExpertFactor, ModelVersion, Prediction, Project, Quote, Settlement
 from app.db.session import get_engine, init_db
 from app.ingest import standard
@@ -29,28 +35,40 @@ from app.synth.generate import count_synthetic, load_synthetic
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
-    init_db()  # DB와 표가 없으면 만든다
-    yield
-
-
-app = FastAPI(title="아코스 견적자동화 AI", version="0.1.0", lifespan=_lifespan)
-
-
-def get_db():
-    from sqlalchemy.orm import sessionmaker
-
-    session = sessionmaker(get_engine(), expire_on_commit=False)()
+    if config.AUTO_INIT_DB:
+        init_db()  # Local only; production schema initialization is a separate command.
+    import asyncio
+    from app.documents.worker import run_worker
+    task = asyncio.create_task(run_worker()) if config.EMBEDDED_WORKER else None
     try:
-        yield session
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
+        yield
     finally:
-        session.close()
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
-DB = Depends(get_db)
+app = FastAPI(title="아코스 제조 AI 플랫폼", version="0.3.0", lifespan=_lifespan, dependencies=[Depends(authorize)])
+app.include_router(estimating_router)
+
+
+from app.api.dependencies import get_db
+from app.api.platform import router as platform_router
+
+app.include_router(platform_router)
+app.include_router(auth_router)
+from app.api.documents import router as documents_router
+app.include_router(documents_router)
+from app.api.ingestion import router as ingestion_router
+app.include_router(ingestion_router)
+from app.api.workspace import router as workspace_router
+app.include_router(workspace_router)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.ALLOWED_HOSTS)
+
+DB = Depends(get_db, scope="function")
 
 
 # ── 오류 ─────────────────────────────────────────────────────────────
@@ -76,6 +94,20 @@ async def _not_enough(_: Request, e: T.NotEnoughData):
 @app.exception_handler(ValueError)
 async def _value_error(_: Request, e: ValueError):
     return _error(400, "validation", str(e))
+
+
+@app.exception_handler(IntegrityError)
+async def _integrity_error(_: Request, e: IntegrityError):
+    return _error(409, "data_conflict", "중복 기록 또는 연결된 이력이 있습니다. 최신 상태를 확인하세요.")
+
+
+# Provider failures must not expose bucket names, keys or credentials to clients.
+from botocore.exceptions import BotoCoreError, ClientError
+
+@app.exception_handler(BotoCoreError)
+@app.exception_handler(ClientError)
+async def _storage_error(_: Request, e: Exception):
+    return _error(503, "storage_unavailable", "원본 저장소에 연결할 수 없습니다. 잠시 후 다시 시도하세요.")
 
 
 # ── 입력 형식 ────────────────────────────────────────────────────────
@@ -139,8 +171,18 @@ def calculate(data: QuoteIn, db: Session = DB):
 
 
 @app.get("/api/quotes")
-def list_quotes(status: str | None = None, q: str | None = None, include_synthetic: bool = False, db: Session = DB):
-    return Q.list_quotes(db, status, q, include_synthetic)
+def list_quotes(status: str | None = None, q: str | None = None, include_synthetic: bool = False,
+                project_id: int | None = Query(None, ge=1), version: int | None = Query(None, ge=1),
+                page: int | None = Query(None, ge=1), page_size: int = Query(25, ge=1, le=100), overview: bool = False, db: Session = DB):
+    if project_id is not None:
+        auth.require_project(db, project_id)
+    return Q.list_quotes(db, status, q, include_synthetic, limit=300 if page is None else page_size,
+                         project_id=project_id, version=version, page=page, overview=overview)
+
+
+@app.post("/api/quotes/suggest-lines")
+def suggest_new_lines(item: SuggestIn, include_synthetic: bool = False, db: Session = DB):
+    return S.suggest_lines(db, **item.model_dump(), include_synthetic=include_synthetic)
 
 
 @app.get("/api/quotes/{quote_id}")
@@ -160,9 +202,9 @@ def delete_quote(quote_id: int, db: Session = DB):
 
 
 @app.post("/api/quotes/{quote_id}/suggest-lines")
-def suggest_lines(quote_id: int, item: SuggestIn, db: Session = DB):
+def suggest_lines(quote_id: int, item: SuggestIn, include_synthetic: bool = True, db: Session = DB):
     quote = Q.get_quote(db, quote_id)
-    return S.suggest_lines(db, **item.model_dump(), exclude_project_id=quote.project_id)
+    return S.suggest_lines(db, **item.model_dump(), exclude_project_id=quote.project_id, include_synthetic=include_synthetic)
 
 
 @app.post("/api/quotes/{quote_id}/bom")
@@ -170,7 +212,8 @@ async def upload_bom(quote_id: int, file: UploadFile = File(...), sheet_map: str
     """sheet_map 없이 부르면 시트 목록만 돌려준다. sheet_map은 JSON: {"시트 이름": 품목 순번 또는 null}."""
     import json
 
-    quote = Q.get_quote(db, quote_id)
+    quote = Q.get_quote(db, quote_id, lock=sheet_map is not None)
+    Q.require_draft(quote)
     data = await file.read()
     try:
         sheets = read_bom(data)
@@ -190,15 +233,22 @@ def predict(quote_id: int, db: Session = DB):
     return Q.run_prediction(db, quote_id)
 
 
+@app.get("/api/quotes/{quote_id}/predictions")
+def prediction_history(quote_id: int, db: Session = DB):
+    return Q.prediction_history(db, quote_id)
+
+
 @app.get("/api/quotes/{quote_id}/similar")
-def similar(quote_id: int, limit: int = 5, db: Session = DB):
+def similar(quote_id: int, limit: int = Query(5, ge=1, le=100), include_synthetic: bool = True, db: Session = DB):
     quote = Q.get_quote(db, quote_id)
-    return S.find_similar(db, quote.project, quote, limit)
+    return S.find_similar(db, quote.project, quote, limit, include_synthetic=include_synthetic)
 
 
 @app.post("/api/quotes/{quote_id}/confirm")
 def confirm(quote_id: int, confirmed_by: str = Body(..., embed=True), db: Session = DB):
-    return Q.quote_payload(db, Q.confirm(db, quote_id, confirmed_by))
+    if not confirmed_by.strip():
+        raise ValueError("확정 담당자를 입력하세요")
+    return Q.quote_payload(db, Q.confirm(db, quote_id, auth.actor(db, confirmed_by)))
 
 
 @app.post("/api/quotes/{quote_id}/revise")
@@ -220,23 +270,24 @@ def export(quote_id: int, internal: bool = False, db: Session = DB):
 
 
 # ── 프로젝트 ─────────────────────────────────────────────────────────
-def _project_row(p: Project) -> dict:
+def _project_row(p: Project, *, quote_access: bool) -> dict:
     quote = F.latest_quote(p, confirmed_only=True) or F.latest_quote(p)
     base = F.base_features(p, quote) if quote else {}
     s = p.settlement
     return {
         "id": p.id, "project_code": p.project_code, "name": p.name, "customer": p.customer, "industry": p.industry,
         "is_synthetic": p.is_synthetic, "status": p.status, "main_equipment": base.get("main_equipment"),
-        "total_units": base.get("total_units"), "quote_amount": quote.total_amount if quote else None,
+        "total_units": base.get("total_units"),
         "order_date": Q._iso(p.order_date), "requested_days": p.requested_days,
-        "actual_cost": s.actual_cost if s else None, "actual_days": s.actual_days if s else None,
-        "learnable": F.is_learnable(p),
-    }
+        "actual_days": s.actual_days if s else None,
+    } | ({"quote_amount": quote.total_amount if quote else None,
+          "actual_cost": s.actual_cost if s else None, "learnable": F.is_learnable(p)} if quote_access else {})
 
 
 @app.get("/api/projects")
 def list_projects(status: str | None = None, industry: str | None = None, equipment_type: str | None = None,
-                  synthetic: str = "all", q: str | None = None, page: int = 1, size: int = 50, db: Session = DB):
+                  synthetic: str = "all", q: str | None = None, page: int = 1, size: int = 50,
+                  summary: bool = False, db: Session = DB):
     stmt = select(Project).order_by(Project.is_synthetic, Project.id.desc())
     if status:
         stmt = stmt.where(Project.status == status)
@@ -247,7 +298,17 @@ def list_projects(status: str | None = None, industry: str | None = None, equipm
     if q:
         like = f"%{q}%"
         stmt = stmt.where(Project.name.ilike(like) | Project.customer.ilike(like) | Project.project_code.ilike(like))
-    rows = [_project_row(p) for p in db.scalars(stmt)]
+    if summary:
+        if equipment_type:
+            raise ValueError("장비 유형 필터는 프로젝트 상세 목록에서만 사용할 수 있습니다")
+        size = min(max(size, 1), 100)
+        page = max(page, 1)
+        total = db.scalar(stmt.order_by(None).with_only_columns(func.count(Project.id)))
+        items = [{"id": p.id, "name": p.name, "project_code": p.project_code, "customer": p.customer,
+                  "is_synthetic": p.is_synthetic} for p in db.scalars(stmt.offset((page - 1) * size).limit(size))]
+        return {"total": total, "page": page, "items": items}
+    quote_access = auth.can_read_quotes(db)
+    rows = [_project_row(p, quote_access=quote_access) for p in db.scalars(stmt)]
     if equipment_type:
         rows = [r for r in rows if r["main_equipment"] == equipment_type]
     start = (max(page, 1) - 1) * size
@@ -266,15 +327,17 @@ def get_project(project_id: int, db: Session = DB):
     p = _get_project(db, project_id)
     b, s = p.budget, p.settlement
     bom = [x for x in p.bom_lines if x.name]
-    return _project_row(p) | {
+    quote_access = auth.can_read_quotes(db)
+    result = _project_row(p, quote_access=quote_access) | {
         "install_overseas": p.install_overseas, "install_included": p.install_included,
         "electrical_included": p.electrical_included, "free_issue": p.free_issue, "install_distance_km": p.install_distance_km,
         "customer_claims": p.customer_claims,
         "items": [{"seq": i.seq, "name": i.name, "equipment_type": i.equipment_type, "width_mm": i.width_mm,
                    "length_mm": i.length_mm, "payload_ton": None if i.payload_ton is None else float(i.payload_ton),
                    "quantity": i.quantity} for i in p.items],
-        "quotes": [{"id": q.id, "version": q.version, "status": q.status, "total_amount": q.total_amount,
-                    "quote_date": Q._iso(q.quote_date), "confirmed_by": q.confirmed_by} for q in p.quotes],
+        "quotes": [{"id": q.id, "version": q.version, "status": q.status,
+                    "quote_date": Q._iso(q.quote_date), "confirmed_by": q.confirmed_by}
+                   | ({"total_amount": q.total_amount} if quote_access else {}) for q in p.quotes],
         "budget": None if b is None else {
             k: getattr(b, k) for k in ("contract_amount", "material_total", "labor_total", "expense_total", "design_cost",
                                        "direct_cost_total", "indirect_cost", "admin_cost", "total_cost", "detail")},
@@ -286,6 +349,13 @@ def get_project(project_id: int, db: Session = DB):
             "actual_days": s.actual_days, "actual_md_design": s.actual_md_design,
             "actual_md_fabrication": s.actual_md_fabrication, "actual_md_assembly": s.actual_md_assembly},
     }
+
+    if not quote_access:
+        result.pop("budget")
+        if result["settlement"]:
+            for key in ("material_cost", "labor_cost", "expense_cost", "design_cost", "actual_cost"):
+                result["settlement"].pop(key)
+    return result
 
 
 class ProjectIn(BaseModel):
@@ -311,7 +381,7 @@ def update_project(project_id: int, data: ProjectIn, db: Session = DB):
     for k, v in values.items():
         setattr(p, k, v)
     db.flush()
-    return _project_row(p)
+    return _project_row(p, quote_access=auth.can_read_quotes(db))
 
 
 class SettlementIn(BaseModel):
@@ -370,6 +440,8 @@ async def upload_budget(project_id: int, file: UploadFile = File(...), db: Sessi
 @app.delete("/api/projects/{project_id}")
 def delete_project(project_id: int, db: Session = DB):
     p = _get_project(db, project_id)
+    from app.services.operations import require_no_operations
+    require_no_operations(db, p.id)
     if p.is_synthetic:
         raise ValueError("가상 프로젝트는 모델 관리의 '가상 프로젝트 다시 만들기'로만 바꿀 수 있습니다")
     if any(q.status == "confirmed" for q in p.quotes):
@@ -393,46 +465,6 @@ async def ingest_standard(file: UploadFile = File(...), dry_run: bool = False, o
 
 
 # ── 수익성 현황 ──────────────────────────────────────────────────────
-def _latest_real_quotes(db: Session) -> list[Quote]:
-    quotes = {}
-    for quote in db.scalars(select(Quote).where(~Quote.is_synthetic).order_by(Quote.version)):
-        quotes[quote.project_id] = quote
-    return list(quotes.values())
-
-
-@app.get("/api/analytics/profitability")
-def profitability(group: str = "industry", db: Session = DB):
-    if group not in ("industry", "equipment_type"):
-        raise ValueError("group은 industry 또는 equipment_type이어야 합니다")
-    buckets: dict[str, dict] = {}
-    for quote in _latest_real_quotes(db):
-        p = quote.project
-        key = p.industry if group == "industry" else (F.base_features(p, quote).get("main_equipment") or "기타")
-        b = buckets.setdefault(key, {"group": key, "quotes": 0, "amount": 0, "margins": []})
-        b["quotes"] += 1
-        b["amount"] += quote.total_amount or 0
-        latest = quote.predictions[-1] if quote.predictions else None
-        if latest and latest.margin_rate is not None:
-            b["margins"].append(float(latest.margin_rate))
-    rows = [{"group": b["group"], "quotes": b["quotes"], "amount": b["amount"], "predicted": len(b["margins"]),
-             "avg_margin": sum(b["margins"]) / len(b["margins"]) if b["margins"] else None} for b in buckets.values()]
-    return {"target_margin": settings_store.get_settings(db).target_margin, "rows": sorted(rows, key=lambda r: -r["amount"])}
-
-
-@app.get("/api/analytics/risky-quotes")
-def risky_quotes(db: Session = DB):
-    rows = []
-    for quote in _latest_real_quotes(db):
-        latest = quote.predictions[-1] if quote.predictions else None
-        risk = (latest.risk or {}) if latest else {}
-        if risk.get("overall") in ("주의", "위험"):
-            reasons = [v for k, v in (risk.get("reasons") or {}).items() if risk.get(k) in ("주의", "위험")]
-            rows.append({"quote_id": quote.id, "project_code": quote.project.project_code, "name": quote.project.name,
-                         "status": quote.status, "total_amount": quote.total_amount, "margin": risk.get("margin"),
-                         "delivery_over_days": risk.get("delivery_over_days"), "risk": risk["overall"], "reasons": reasons})
-    return rows
-
-
 @app.get("/api/analytics/quote-time")
 def quote_time(db: Session = DB):
     minutes = [(q.confirmed_at - q.started_at).total_seconds() / 60
@@ -442,23 +474,6 @@ def quote_time(db: Session = DB):
     avg = sum(minutes) / len(minutes) if minutes else None
     reduction = (baseline - avg) / baseline if baseline and avg is not None else None
     return {"count": len(minutes), "avg_minutes": avg, "baseline_minutes": baseline, "reduction": reduction, "goal": 0.5}
-
-
-@app.get("/api/analytics/prediction-vs-actual")
-def prediction_vs_actual(db: Session = DB):
-    rows = []
-    for p in db.scalars(select(Project).where(~Project.is_synthetic)):
-        s = p.settlement
-        preds = [pr for q in p.quotes for pr in q.predictions]
-        if not s or not preds:
-            continue
-        pr = preds[-1]
-        rows.append({"project_code": p.project_code, "name": p.name, "model_version": pr.model_version.version,
-                     "model_stage": pr.model_version.data_stage, "cost_pred": pr.cost_pred, "actual_cost": s.actual_cost,
-                     "cost_error": (pr.cost_pred - s.actual_cost) / s.actual_cost if s.actual_cost else None,
-                     "days_pred": pr.days_pred, "actual_days": s.actual_days,
-                     "days_diff": None if s.actual_days is None else pr.days_pred - s.actual_days})
-    return rows
 
 
 # ── 모델 관리 ────────────────────────────────────────────────────────
@@ -476,8 +491,7 @@ def dataset_summary(db: Session) -> dict:
 
 def _model_row(mv: ModelVersion, detail: bool = False) -> dict:
     m = mv.metrics or {}
-    row = {"version": mv.version, "trained_at": Q._iso(mv.trained_at), "data_stage": mv.data_stage, "n_real": mv.n_real,
-           "n_synthetic": mv.n_synthetic, "eval_data": mv.eval_data, "is_active": mv.is_active,
+    row = P.model_info(mv) | {"is_active": mv.is_active,
            "cost_mape": m.get("cost_mape"), "days_hit_rate": m.get("days_hit_rate"), "days_mae": m.get("days_mae"),
            "n_eval": m.get("n_eval")}
     if detail:
@@ -485,9 +499,13 @@ def _model_row(mv: ModelVersion, detail: bool = False) -> dict:
         importance = {t: [{"feature": k, "label": F.label(k), "value": v}
                           for k, v in sorted((m.get("importance", {}).get(t) or {}).items(), key=lambda kv: -kv[1])]
                       for t in ("cost", "days")}
-        row |= {"metrics": m, "judgement": M.judge(m, mv.eval_data), "weights": mv.weights, "importance": importance,
-                "notice": None if mv.data_stage == "real" else
-                "가상 데이터로 낸 지표는 학습 절차가 동작하는지 확인한 것입니다. 사업계획서 성능 목표의 달성 여부를 뜻하지 않습니다."}
+        notice = {
+            "synthetic": "가상 데이터로 평가한 모델입니다. 사업 목표 달성 판정을 보류합니다.",
+            "mixed": "평가 자료에 실제·가상 프로젝트가 함께 포함되어 사업 목표 달성 판정을 보류합니다.",
+            "unknown": "이전 학습 버전의 평가 자료 구성을 확인할 수 없어 사업 목표 달성 판정을 보류합니다.",
+        }.get(row["eval_data"])
+        row |= {"metrics": m, "judgement": M.judge(m, row["eval_data"]), "weights": mv.weights, "importance": importance,
+                "notice": notice}
     return row
 
 

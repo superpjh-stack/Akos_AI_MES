@@ -189,16 +189,23 @@ def evaluate(df: pd.DataFrame, stage: str, include_synthetic: bool = True) -> di
                       for t, fr in importance_frames.items()}
         measured = M.cost_metrics(actual["cost"], pred["cost"]) | M.days_metrics(actual["days"], pred["days"])
         return {"columns": columns, "weights": weights, "metrics": measured, "intervals": _intervals(actual, pred),
-                "importance": importance, "eval_data": "real", "n_eval": len(real), "val_errors": None}
+                "importance": importance, "eval_data": "real", "n_eval": len(real),
+                "n_eval_real": len(real), "n_eval_synthetic": 0, "val_errors": None}
 
     if stage == "real":
         train, val, test = F.time_split(real)
         if include_synthetic:
             train = pd.concat([synth, train])
-        eval_data = "real"
     else:
         train, val, test = F.time_split(df)
-        eval_data = "synthetic" if test["is_synthetic"].all() else "real"
+    n_eval_synthetic = int(test["is_synthetic"].sum())
+    n_eval_real = len(test) - n_eval_synthetic
+    if not n_eval_synthetic:
+        eval_data = "real"
+    elif not n_eval_real:
+        eval_data = "synthetic"
+    else:
+        eval_data = "mixed"
 
     ensembles, val_errors = _fit_and_weigh(train, val, columns)
     x_test = F.encode(test, columns)
@@ -222,16 +229,16 @@ def evaluate(df: pd.DataFrame, stage: str, include_synthetic: bool = True) -> di
     )
     return {"columns": columns, "weights": {t: e.weights for t, e in ensembles.items()}, "metrics": measured,
             "intervals": intervals, "importance": _importance(ensembles, test, columns), "eval_data": eval_data,
-            "n_eval": len(test), "val_errors": val_errors,
+            "n_eval": len(test), "n_eval_real": n_eval_real, "n_eval_synthetic": n_eval_synthetic,
+            "val_errors": val_errors,
             "split": {"train": len(train), "val": len(val), "test": len(test)}}
 
 
 def train(session: Session, include_synthetic: bool = True) -> ModelVersion:
     """학습하고 새 모델 버전을 운영 모델로 만든다."""
-    full = F.build_dataset(session)
-    n_real = int((~full["is_synthetic"]).sum())
+    df = F.build_dataset(session, include_synthetic=include_synthetic)
+    n_real = int((~df["is_synthetic"]).sum())
     stage = decide_stage(n_real)
-    df = full if stage != "real" or include_synthetic else full[~full["is_synthetic"]]
     if len(df) < config.MIN_TRAIN_ROWS:
         raise NotEnoughData(
             f"학습 가능한 프로젝트가 {len(df)}건입니다. {config.MIN_TRAIN_ROWS}건 이상이어야 합니다 "
@@ -247,7 +254,8 @@ def train(session: Session, include_synthetic: bool = True) -> ModelVersion:
 
     version = (session.scalar(select(func.max(ModelVersion.version))) or 0) + 1
     metrics = result["metrics"] | explain_metrics(session, result["importance"], stage)
-    metrics |= {"n_eval": result["n_eval"], "split": result.get("split"), "intervals": result["intervals"],
+    metrics |= {"n_eval": result["n_eval"], "n_eval_real": result["n_eval_real"],
+                "n_eval_synthetic": result["n_eval_synthetic"], "split": result.get("split"), "intervals": result["intervals"],
                 "importance": {t: dict(list(v.items())[:15]) for t, v in result["importance"].items()}}
     n_synth = int(df["is_synthetic"].sum())
     bundle = ModelBundle(columns, final["cost"], final["days"], result["intervals"], result["importance"],

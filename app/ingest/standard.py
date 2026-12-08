@@ -16,6 +16,8 @@ from app import config
 from app.core.quote_calc import Item, Line, QuoteParams, calc_quote
 from app.db.models import BomLine, Budget, Project, ProjectItem, Quote, QuoteLine, Settlement
 
+IMPORTED_CONFIRMED_BY = "일괄 적재"
+
 STATUS = {"견적": "quote", "진행": "active", "완료": "done"}
 CATEGORY = {"재료": "material", "인건비": "labor", "운송": "transport", "장비": "equipment"}
 LABOR_KIND = {
@@ -331,7 +333,7 @@ def load(session: Session, source, overwrite: bool = False, dry_run: bool = Fals
             version=1, status="confirmed", quote_no=q["quote_no"], quote_date=q["quote_date"],
             profit_rate=params.profit_rate, overhead_rate=params.overhead_rate, safety_applied=params.safety_applied,
             nego_amount=params.nego_amount, total_amount=q["total_amount"], delivery_days=q["delivery_days"],
-            remarks=q["remarks"], confirmed_by="일괄 적재",
+            remarks=q["remarks"], confirmed_by=IMPORTED_CONFIRMED_BY,
         )
         for l in rows("견적내역", code):
             line = Line(l["category"], l["name"], l["quantity"] or 0, l["unit_price"] or 0, excluded=bool(l["excluded"]))

@@ -5,3 +5,12 @@ __pycache__/
 *.pyc
 .DS_Store
 .pytest_cache/
+tmp/
+client/node_modules/
+client/dist/
+data/documents/
+
+# Private database backups and local connection settings
+backups/
+.env
+.env.local

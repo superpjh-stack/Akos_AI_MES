@@ -7,10 +7,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DATA_REAL_DIR = ROOT / "data" / "real"
 MODEL_DIR = ROOT / "data" / "models"
+DOCUMENT_DIR = Path(os.environ.get("ACOS_DOCUMENT_DIR", ROOT / "data" / "documents"))
 
 DATABASE_URL = os.environ.get("ACOS_DATABASE_URL", "postgresql+psycopg://localhost:5432/acos_estimate")
 TEST_DATABASE_URL = os.environ.get("ACOS_TEST_DATABASE_URL", "postgresql+psycopg://localhost:5432/acos_estimate_test")
-API_URL = os.environ.get("ACOS_API_URL", "http://localhost:8000/api")
 
 SYNTHETIC_SEED = 20261120
 SYNTHETIC_COUNT = 300
@@ -40,3 +40,14 @@ DEFAULTS = Settings()
 
 INDUSTRIES = ["자동차", "2차전지", "FPD/반도체", "사료/물류", "기타"]
 EQUIPMENT_TYPES = ["Conveyor", "Lifter", "Diverter", "AGV", "Manual Port", "기타"]
+
+# Local defaults never contact AWS. Separate web/worker processes share this configuration.
+DOCUMENT_STORAGE = os.environ.get('ACOS_DOCUMENT_STORAGE', 'local')
+S3_BUCKET = os.environ.get('ACOS_S3_BUCKET', '')
+S3_KMS_KEY_ID = os.environ.get('ACOS_S3_KMS_KEY_ID', '')
+AWS_REGION = os.environ.get('AWS_REGION', 'ap-northeast-2')
+EMBEDDED_WORKER = os.environ.get('ACOS_EMBEDDED_WORKER', '1') == '1'
+AUTO_INIT_DB = os.environ.get('ACOS_AUTO_INIT_DB', '1') == '1'
+ALLOWED_HOSTS = os.environ.get('ACOS_ALLOWED_HOSTS', 'localhost,127.0.0.1,[::1],testserver').split(',')
+
+CREATE_DATABASE = os.environ.get('ACOS_CREATE_DATABASE', '1') == '1'

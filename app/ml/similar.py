@@ -71,24 +71,40 @@ def rank(candidates: list[dict], limit: int) -> list[dict]:
     return (first + rest)[:limit]
 
 
-def find_similar(session: Session, project: Project, quote: Quote | None = None, limit: int = 5) -> list[dict]:
+def find_similar(session: Session, project: Project, quote: Quote | None = None, limit: int = 5,
+                 *, include_synthetic: bool = True) -> list[dict]:
     quote = quote or F.latest_quote(project)
     query = F.base_features(project, quote)
     stmt = select(Project).where(Project.id != project.id).options(
         selectinload(Project.items), selectinload(Project.quotes).selectinload(Quote.lines),
         selectinload(Project.bom_lines), selectinload(Project.settlement),
     )
+    if not include_synthetic:
+        stmt = stmt.where(~Project.is_synthetic)
     candidates = []
     for other in session.scalars(stmt):
         other_quote = F.latest_quote(other, confirmed_only=True) or F.latest_quote(other)
-        if other_quote is None or not other_quote.lines:
+        if other_quote is None or (other_quote.is_synthetic and not include_synthetic):
+            continue
+        if not F.has_quote_lines(other_quote):
             continue
         s = other.settlement
+        features = F.base_features(other, other_quote)
+        comparison = [
+            {"key": key, "label": F.label(key), "baseline": F.display_value(key, query),
+             "candidate": F.display_value(key, features), "distance": _component(kind, key, query, features)}
+            for key, _, kind in PROJECT_WEIGHTS
+        ]
         candidates.append({
             "project_id": other.id, "project_code": other.project_code, "name": other.name, "customer": other.customer,
-            "is_synthetic": other.is_synthetic, "status": other.status, "quote_amount": other_quote.total_amount,
+            "is_synthetic": other.is_synthetic or other_quote.is_synthetic, "status": other.status, "quote_amount": other_quote.total_amount,
             "actual_cost": s.actual_cost if s else None, "actual_days": s.actual_days if s else None,
-            **compare(query, F.base_features(other, other_quote)),
+            "quote_id": other_quote.id, "equipment_type": features["main_equipment"],
+            "total_units": features["total_units"], "avg_area_m2": F.display_value("avg_area_m2", features),
+            "avg_payload_ton": F.display_value("avg_payload_ton", features), "bom_rows": F.display_value("bom_rows", features),
+            "bom_state": F.bom_evidence_state(other_quote),
+            "formula_cost": features["formula_cost"], "quoted_days": other_quote.delivery_days,
+            "comparison": comparison, **compare(query, features),
         })
     return rank(candidates, limit)
 
@@ -111,22 +127,25 @@ def _round_half(v: float) -> float:
 
 
 def suggest_lines(session: Session, equipment_type: str, width_mm: int | None, length_mm: int | None,
-                  payload_ton: float | None, quantity: int | None, exclude_project_id: int | None = None) -> dict:
+                  payload_ton: float | None, quantity: int | None, exclude_project_id: int | None = None,
+                  *, include_synthetic: bool = True) -> dict:
     """같은 설비유형의 가장 비슷한 과거 품목에서 재료 파트와 M/D를 가져와 크기에 맞게 보정한다."""
     target = _item_key(width_mm, length_mm, payload_ton, quantity)
     stmt = select(ProjectItem).where(ProjectItem.equipment_type == equipment_type).options(
         selectinload(ProjectItem.project).selectinload(Project.quotes).selectinload(Quote.lines)
     )
+    if not include_synthetic:
+        stmt = stmt.join(ProjectItem.project).where(~ProjectItem.is_synthetic, ~Project.is_synthetic)
     if exclude_project_id is not None:
         stmt = stmt.where(ProjectItem.project_id != exclude_project_id)
     candidates = []
     for item in session.scalars(stmt):
         quote = F.latest_quote(item.project, confirmed_only=True)
         lines = [l for l in quote.lines if l.item_id == item.id] if quote else []
-        if not lines:
+        if not lines or (quote.is_synthetic and not include_synthetic):
             continue
         similarity = _item_similarity(target, _item_key(item.width_mm, item.length_mm, item.payload_ton, item.quantity))
-        candidates.append({"item": item, "lines": lines, "similarity": similarity, "is_synthetic": item.is_synthetic})
+        candidates.append({"item": item, "lines": lines, "similarity": similarity, "is_synthetic": item.is_synthetic or item.project.is_synthetic or quote.is_synthetic})
     if not candidates:
         return {"lines": [], "basis": None}
 
@@ -150,7 +169,8 @@ def suggest_lines(session: Session, equipment_type: str, width_mm: int | None, l
         lines.append({"category": line.category, "name": line.name, "spec": spec, "unit": line.unit,
                       "quantity": quantity_out, "unit_price": price, "excluded": line.excluded, "labor_kind": line.labor_kind})
     return {"lines": lines, "basis": {
-        "project_code": base.project.project_code, "project_name": base.project.name, "item_name": base.name,
-        "similarity": round(best["similarity"], 4), "scale": round(scale, 3), "is_synthetic": base.is_synthetic,
+        "project_id": base.project.id, "project_code": base.project.project_code,
+        "project_name": base.project.name, "item_name": base.name,
+        "similarity": round(best["similarity"], 4), "scale": round(scale, 3), "is_synthetic": best["is_synthetic"],
         "material_factor": round(scale**MATERIAL_EXP, 3), "md_factor": round(scale**MD_EXP, 3),
     }}

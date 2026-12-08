@@ -133,3 +133,26 @@ def test_model_file_from_command_line_loads_elsewhere(tmp_path):
     source = open(T.__file__, encoding="utf-8").read()
     tail = source[source.index('if __name__ == "__main__":'):]
     assert "from app.ml.train import main" in tail and "train(" not in tail.replace("app.ml.train", "")
+
+
+def test_mixed_holdout_never_claims_real_verdict(db, client):
+    load_synthetic(db, count=40)
+    _, _, holdout = F.time_split(F.build_dataset(db))
+    last_id = int(holdout.iloc[-1]['project_id'])
+    db.execute(update(Project).where(Project.id == last_id).values(is_synthetic=False))
+    db.expire_all()
+    trained = client.post('/api/models/train', json={'include_synthetic':True})
+    assert trained.status_code == 200, trained.text
+    active = client.get('/api/models/active').json()
+    assert active['data_stage'] == 'synthetic' and active['eval_data'] == 'mixed'
+    assert active['metrics']['n_eval_real'] == 1 and active['metrics']['n_eval_synthetic'] == len(holdout)-1
+    assert active['judgement']['cost_mape']['verdict'] == '혼합 기준'
+    assert client.get('/api/models').json()[0]['eval_data'] == 'mixed'
+
+
+def test_old_holdout_with_uncertain_provenance_is_not_certified(db, client):
+    db.add(ModelVersion(version=1, data_stage='synthetic', eval_data='real', n_real=7, n_synthetic=31,
+                        metrics={'cost_mape':1,'n_eval':6}, is_active=True))
+    db.flush()
+    active=client.get('/api/models/active').json()
+    assert active['eval_data']=='unknown' and active['judgement']['cost_mape']['verdict']=='평가 자료 미확인'

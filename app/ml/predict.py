@@ -22,6 +22,7 @@ class NoActiveModel(Exception):
 
 @dataclass
 class PredictionResult:
+    model_version_id: int
     model: dict
     bom_used: bool
     formula_cost: int
@@ -41,20 +42,18 @@ def get_bundle(mv: ModelVersion) -> T.ModelBundle:
 
 
 def model_info(mv: ModelVersion) -> dict:
+    # Older synthetic-stage runs called every holdout with any real sample "real".
+    # Exact composition cannot always be recovered from aggregate training counts.
+    metrics = mv.metrics or {}
+    eval_data = mv.eval_data
+    if (mv.data_stage == "synthetic" and eval_data == "real" and mv.n_synthetic
+            and "n_eval_synthetic" not in metrics):
+        n_eval = metrics.get("n_eval")
+        eval_data = "mixed" if isinstance(n_eval, int) and n_eval > mv.n_real else "unknown"
     return {
-        "version": mv.version, "data_stage": mv.data_stage, "eval_data": mv.eval_data, "n_real": mv.n_real,
+        "version": mv.version, "data_stage": mv.data_stage, "eval_data": eval_data, "n_real": mv.n_real,
         "n_synthetic": mv.n_synthetic, "trained_at": mv.trained_at.isoformat() if mv.trained_at else None,
     }
-
-
-def _display_value(feature: str, f: dict):
-    if feature == "equipment_mix":
-        shares = {k[6:]: v for k, v in f.items() if k.startswith("share_") and v}
-        return ", ".join(f"{k} {v:.0%}" for k, v in sorted(shares.items(), key=lambda kv: -kv[1]))
-    value = f.get(feature)
-    if isinstance(value, float) and math.isnan(value):
-        return None
-    return value.item() if isinstance(value, np.generic) else value
 
 
 def _factors(ensemble: T.Ensemble, x: pd.DataFrame, f: dict) -> list[dict]:
@@ -67,7 +66,7 @@ def _factors(ensemble: T.Ensemble, x: pd.DataFrame, f: dict) -> list[dict]:
         else:
             effect, unit = float(value), "days"
         out.append({"feature": feature, "label": F.label(feature), "effect": effect, "unit": unit,
-                    "value": _display_value(feature, f)})
+                    "value": F.display_value(feature, f)})
     return out
 
 
@@ -87,10 +86,10 @@ def predict(session: Session, project: Project, quote: Quote | None = None) -> P
     clean = {k: (None if isinstance(v, float) and math.isnan(v) else (v.item() if isinstance(v, np.generic) else v))
              for k, v in f.items()}
     return PredictionResult(
-        model=model_info(mv), bom_used=bool(f["has_bom"]), formula_cost=round(f["formula_cost"]),
+        model_version_id=mv.id, model=model_info(mv), bom_used=f["has_bom"] == 1, formula_cost=round(f["formula_cost"]),
         cost={"pred": round(cost), "low": round(cost * min(r10, 1.0)), "high": round(cost * max(r90, 1.0))},
         days={"pred": round(days), "low": round(days + min(d10, 0)), "high": round(days + max(d90, 0)),
-              "requested": project.requested_days},
+              "requested": F.display_value("requested_days", f)},
         factors={"cost": _factors(bundle.cost, x, f), "days": _factors(bundle.days, x, f)},
         features=clean,
     )
@@ -98,9 +97,8 @@ def predict(session: Session, project: Project, quote: Quote | None = None) -> P
 
 def save_prediction(session: Session, quote: Quote, result: PredictionResult, margin_rate: float | None = None,
                     risk: dict | None = None, similar: list | None = None) -> Prediction:
-    mv = T.active_model(session)
     row = Prediction(
-        quote=quote, model_version_id=mv.id, cost_pred=result.cost["pred"], cost_low=result.cost["low"],
+        quote=quote, model_version_id=result.model_version_id, cost_pred=result.cost["pred"], cost_low=result.cost["low"],
         cost_high=result.cost["high"], days_pred=result.days["pred"], days_low=result.days["low"],
         days_high=result.days["high"], formula_cost=result.formula_cost, margin_rate=margin_rate, risk=risk or {},
         shap_cost=result.factors["cost"], shap_days=result.factors["days"], similar=similar or [],

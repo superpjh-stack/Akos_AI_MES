@@ -1,0 +1,12 @@
+.git
+.venv
+**/__pycache__
+client/node_modules
+client/dist
+data
+tmp
+output
+
+backups/
+.env
+.env.local

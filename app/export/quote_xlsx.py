@@ -56,6 +56,8 @@ def korean_amount(value: int) -> str:
 def _cell(ws, ref, value=None, *, bold=False, align=CENTER, fill=None, fmt=None, font=None, border=True, size=None):
     c = ws[ref]
     c.value = value
+    if isinstance(value, str):
+        c.data_type = "s"
     c.alignment = align
     c.font = font or Font(bold=bold, size=size or 10)
     if fill:
@@ -100,6 +102,8 @@ def _date(value) -> date | None:
 def _cover(wb, body, company):
     ws = wb.create_sheet("표지")
     _page(ws, [12] * 7)
+    if body.get("is_synthetic"):
+        _merge(ws, "A22:G22", "가상 데이터 · 참고용 견적", bold=True, border=False)
     title = body.get("cover_title") or f"{body['project']['name']} 제작 조립"
     d = _date(body.get("quote_date"))
     for ref, text, size, bold in (("A8", "PROJECT 명", 14, False), ("A10", title, 22, True), ("A18", "견    적    서", 30, True),
@@ -265,6 +269,8 @@ def _report(wb, body, payload):
         state["row"] += 1
         for i, v in enumerate(values):
             c = ws.cell(state["row"], i + 1, v)
+            if isinstance(v, str):
+                c.data_type = "s"
             c.font = font or Font(bold=bold or i == 0 and len(values) > 1, size=10)
             c.alignment = Alignment(vertical="center", wrap_text=True)
             if i < len(fmts) and fmts[i]:

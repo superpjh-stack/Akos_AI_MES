@@ -7,6 +7,7 @@
 import math
 from dataclasses import dataclass, field
 from datetime import date
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -58,9 +59,25 @@ def label(feature: str) -> str:
 
 
 # ── 프로젝트 한 건의 특징 (이력 제외) ────────────────────────────────
+def display_value(feature: str, f: dict):
+    if feature == "equipment_mix":
+        shares = {k[6:]: v for k, v in f.items() if k.startswith("share_") and v}
+        return ", ".join(f"{k} {v:.0%}" for k, v in sorted(shares.items(), key=lambda kv: -kv[1]))
+    value = f.get(feature)
+    if isinstance(value, float) and np.isnan(value):
+        return None
+    return value.item() if isinstance(value, np.generic) else value
+
+
 def latest_quote(project: Project, confirmed_only: bool = False) -> Quote | None:
     quotes = [q for q in project.quotes if q.status == "confirmed" or not confirmed_only]
     return max(quotes, key=lambda q: q.version) if quotes else None
+
+
+def has_quote_lines(quote: Quote) -> bool:
+    if quote.status == "confirmed" and quote.snapshot:
+        return any(item["lines"] for item in quote.snapshot["items"])
+    return bool(quote.lines)
 
 
 def _unit_key(drawing_no: str | None) -> str | None:
@@ -70,14 +87,30 @@ def _unit_key(drawing_no: str | None) -> str | None:
 
 def base_features(project: Project, quote: Quote) -> dict:
     items = list(project.items)
+    lines = quote.lines
+    if quote.status == "confirmed" and quote.snapshot:
+        # Later drafts can edit shared project rows. Use the signed revision's conditions and item costs.
+        saved = quote.snapshot
+        fields = {
+            key: saved["project"].get(key, getattr(project, key))
+            for key in ("industry", "electrical_included", "free_issue", "install_included",
+                        "install_overseas", "install_distance_km", "customer_claims")
+        }
+        project = SimpleNamespace(**fields)
+        items, lines = [], []
+        for data in saved["items"]:
+            item = SimpleNamespace(**data)
+            items.append(item)
+            lines.extend(SimpleNamespace(**line, item=item) for line in data["lines"])
     by_item: dict[int, list] = {id(i): [] for i in items}
-    for line in quote.lines:
+    for line in lines:
         by_item.setdefault(id(line.item), []).append(line)
 
     total_units = sum(i.quantity or 0 for i in items)
+    requested = quoted_request(quote)
     f: dict = {
         "industry": project.industry, "n_item_types": len(items), "total_units": total_units,
-        "requested_days": project.requested_days if project.requested_days is not None else NAN,
+        "requested_days": requested if requested is not None else NAN,
         "electrical_included": int(bool(project.electrical_included)), "free_issue": int(bool(project.free_issue)),
         "install_included": int(bool(project.install_included)), "install_overseas": int(bool(project.install_overseas)),
         "install_distance_km": project.install_distance_km if project.install_distance_km is not None else NAN,
@@ -122,25 +155,62 @@ def base_features(project: Project, quote: Quote) -> dict:
     main = max(items, key=lambda i: subtotal_by_item[id(i)]) if items else None
     f["main_equipment"] = main.equipment_type if main else None
 
-    bom = [b for b in project.bom_lines if b.name]
+    _, bom = bom_evidence(quote)
+    return f | bom
+
+
+_BOM_FIELDS = (
+    "bom_rows", "bom_units", "bom_makers", "bom_purchase_ratio", "bom_free_issue_rows",
+    "max_lead_time", "import_ratio", "has_bom",
+)
+
+
+def capture_bom(project: Project) -> dict:
+    """확정 시점에 필요한 BOM 집계와 목록 표시값을 함께 보관한다."""
+    bom = [line for line in project.bom_lines if line.name]
+    features = dict.fromkeys(_BOM_FIELDS)
+    features["has_bom"] = int(bool(bom))
     if bom:
         kinds = [b.kind for b in bom]
         leads = [b.lead_time_days for b in bom if b.lead_time_days is not None]
         flagged = [b.imported for b in bom if b.imported is not None]
-        f |= {
+        features |= {
             "bom_rows": len(bom), "bom_units": len({k for k in map(_unit_key, (b.drawing_no for b in bom)) if k}),
             "bom_makers": len({b.maker for b in bom if b.maker}),
-            # 구매BOM만 받은 경우(제작 행이 없음)는 비율을 알 수 없다
-            "bom_purchase_ratio": kinds.count("구매") / len(bom) if "제작" in kinds else NAN,
-            "bom_free_issue_rows": sum(1 for b in bom if b.free_issue), "has_bom": 1,
-            "max_lead_time": max(leads) if leads else NAN,
-            "import_ratio": sum(flagged) / len(flagged) if flagged else NAN,
+            "bom_purchase_ratio": kinds.count("구매") / len(bom) if "제작" in kinds else None,
+            "bom_free_issue_rows": sum(1 for b in bom if b.free_issue),
+            "max_lead_time": max(leads) if leads else None,
+            "import_ratio": sum(flagged) / len(flagged) if flagged else None,
         }
+    return {"rows": len(bom), "sheets": sorted({b.sheet for b in bom if b.sheet}), "features": features}
+
+
+def bom_evidence_state(quote: Quote) -> str | None:
+    if quote.status != "confirmed":
+        return None
+    if not quote.snapshot:
+        return "project"
+    return "frozen" if quote.snapshot.get("bom_evidence") is not None else "unavailable"
+
+
+def bom_evidence(quote: Quote) -> tuple[dict, dict]:
+    state = bom_evidence_state(quote)
+    evidence = quote.snapshot.get("bom_evidence") if state in {"frozen", "unavailable"} else capture_bom(quote.project)
+    if evidence is None:
+        summary = {"rows": None, "sheets": [], "state": state}
+        values = {}
     else:
-        f |= dict.fromkeys(["bom_rows", "bom_units", "bom_makers", "bom_purchase_ratio", "bom_free_issue_rows",
-                            "max_lead_time", "import_ratio"], NAN)
-        f["has_bom"] = 0
-    return f
+        summary = {key: evidence[key] for key in ("rows", "sheets")}
+        if state:
+            summary["state"] = state
+        values = evidence["features"]
+    return summary, {key: values[key] if values.get(key) is not None else NAN for key in _BOM_FIELDS}
+
+
+def quoted_request(quote: Quote) -> int | None:
+    if quote.status == "confirmed" and quote.snapshot:
+        return quote.snapshot["project"].get("requested_days")
+    return quote.project.requested_days
 
 
 # ── 이력 특징 ────────────────────────────────────────────────────────
@@ -225,12 +295,13 @@ def project_features(session: Session, project: Project, quote: Quote | None = N
     quote = quote or latest_quote(project)
     history, _ = build_history(_load_projects(session))
     f = base_features(project, quote)
-    return f | history.features(f["main_equipment"], project.customer, as_of_date(project, quote), exclude=project.project_code)
+    customer = (quote.snapshot or {}).get("project", {}).get("customer", project.customer)
+    return f | history.features(f["main_equipment"], customer, as_of_date(project, quote), exclude=project.project_code)
 
 
 def build_dataset(session: Session, include_synthetic: bool = True, include_real: bool = True) -> pd.DataFrame:
     """학습 가능한 프로젝트를 한 행씩 담은 표. 열은 META + FEATURES + TARGETS."""
-    projects = _load_projects(session)
+    projects = [p for p in _load_projects(session) if include_synthetic or not p.is_synthetic]
     history, base = build_history(projects)
     rows = []
     for p in projects:
