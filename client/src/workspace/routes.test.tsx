@@ -437,7 +437,8 @@ const routes: RouteCase[] = [
     "시스템 설정",
     "/system/settings",
     ws + "/system/settings",
-    { button: "새로고침" },
+    { button: "상태 새로고침" },
+    ws + "/system/connections",
   ],
   [
     "M01",

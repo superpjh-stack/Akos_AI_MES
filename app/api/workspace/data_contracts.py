@@ -79,6 +79,8 @@ class ExportInput(AreaFilters):
 
 
 class SearchFilters(DataFilters):
+    mode: Literal['keyword', 'semantic'] = 'keyword'
+    sample_only: bool = False
     lot: Term | None = None
     q: Term | None = None
     kind: Kind | None = None
@@ -86,6 +88,9 @@ class SearchFilters(DataFilters):
 
 
 class SearchHit(BaseModel):
+    score: float | None = None
+    source_location: dict | None = None
+    source_filename: str | None = None
     kind: Kind
     id: int
     project_id: int

@@ -117,6 +117,8 @@ def test_notification_preview_scoping_versions_and_immutable_audit(client, db):
         ids[project] = response.json()['id']
     assert client.get(rules, params={'page_size': 1}).json()['total'] == 3
     assert client.get(rules, params={'scope': 'global'}).json()['items'][0]['id'] == ids[None]
+    named = client.get(rules, params={'project_id': visible}).json()['items'][0]
+    assert named['project_label'] and '#' + str(visible) != named['project_label']
     edit = rules + f'/{ids[visible]}'
     result = client.put(edit, json=body | {'version': 1, 'enabled': False}).json()
     assert result['version'] == 2 and result['enabled'] is False
@@ -306,3 +308,32 @@ def test_operation_logs_use_recorded_decision_and_snapshot_provenance(client, db
     assert {k for k, synthetic in logs(True).items() if synthetic} == {
         'agent.decision_recorded', 'process.before', 'process.after'}
     assert not {'agent.decision_recorded', 'process.before', 'process.after'} & genuine.keys()
+
+
+def test_account_search_and_unassigned_summary(client):
+    data=dict(display_name='구매 테스트',password='Test-password-123',role='buyer',project_ids=[])
+    account=client.post('/api/users',json=data|{'username':'buyer_find'}).json()
+    assert 'id' in account
+    response=client.get('/api/users',params={'page':1,'q':'구매 테스트','unassigned':True})
+    assert response.status_code==200,response.text
+    assert [r['id'] for r in response.json()['items']]==[account['id']]
+    assert response.json()['summary']['unassigned']>=1
+    assert client.get('/api/users',params={'page':1,'q':'buyer_find'}).json()['total']==1
+    assert client.get('/api/users',params={'page':1,'q':'%'}).json()['total']==0
+    client.put(f"/api/users/{account['id']}",json={'role':'buyer','active':False,'project_ids':[]})
+    assert client.get('/api/users',params={'page':1,'q':'buyer_find','unassigned':True}).json()['total']==0
+
+
+def test_logs_target_search_preserves_kind_and_scope(client, db):
+    from app.db.models import SecurityAudit, OperationAudit
+    from tests.test_platform import new_project
+    project=new_project(client,'LOG-TARGET')
+    db.add(SecurityAudit(actor='test-admin',action='login.failed',target='buyer_test',details={}))
+    db.add(OperationAudit(project_id=project,actor='test-admin',action='purchase.updated',entity_id=91234,details={}))
+    db.flush()
+    result=client.get(ROOT+'/logs',params={'kind':'security','target':'buyer_test'}).json()
+    assert result['total']==1 and result['items'][0]['target']=='buyer_test'
+    assert client.get(ROOT+'/logs',params={'kind':'security','target':'%'}).json()['total']==0
+    result=client.get(ROOT+'/logs',params={'kind':'operation','target':'91234','project_id':project}).json()
+    assert result['total']==1 and result['items'][0]['action']=='purchase.updated'
+    assert client.get(ROOT+'/logs',params={'kind':'operation','target':'buyer_test'}).json()['total']==0

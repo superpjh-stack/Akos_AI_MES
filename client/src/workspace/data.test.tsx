@@ -853,3 +853,17 @@ test("search preview changes without refetching and quote shortcuts retain proje
   );
   await waitFor(() => expect(within(screen.getByRole("complementary", { name: "검색 결과 내용·근거" })).getByRole("heading", { name: "첫 자료" })).toBeTruthy());
 });
+
+test("demo question switches to semantic search and clears unrelated filters", async () => {
+  const paths: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    paths.push(input);
+    return {ok:true,json:async()=> input.includes("/demo-projects") ? {items:[{id:412,project_code:"SAMPLE-LIBRARY-CONVEYOR",name:"샘플 컨베이어",documents:5,versions:6,searchable:4,review:1}]} : page([])};
+  }));
+  render(<MemoryRouter initialEntries={["/data/search?project_id=2&lot=OLD&page=3"]}><DataWorkspace screen="T02" user={{role:"viewer"}} /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button",{name:"500kg 정도의 자동차 부품을 운반하는 설비 사양을 찾아줘"}));
+  await waitFor(()=> expect(paths.some(raw=>{
+    const u=new URL(raw,"http://test");
+    return u.pathname.endsWith("/data/search") && u.searchParams.get("mode")==="semantic" && u.searchParams.get("kind")==="document" && u.searchParams.get("sample_only")==="true" && u.searchParams.get("include_synthetic")==="true" && !u.searchParams.has("project_id") && !u.searchParams.has("lot");
+  })).toBe(true));
+});

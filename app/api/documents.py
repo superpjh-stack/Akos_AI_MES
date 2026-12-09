@@ -240,8 +240,8 @@ def search(project_id:int,q:str=Query(min_length=2,max_length=100),db:Session=DB
             if not run or run.status != 'ready': continue
             for e in db.scalars(select(DocumentElement).where(DocumentElement.run_id == run.id, DocumentElement.project_id == project_id, DocumentElement.checked).order_by(DocumentElement.ordinal)):
                 records.append({'version_id':v.id,'document_id':v.document_id,'title':db.get(ProjectDocument,v.document_id).title,'revision':v.revision,
-                    'element_id':e.id,'ordinal':e.ordinal,'location':e.location,'content':e.reviewed_text if e.reviewed_text is not None else e.original_text})
-        return {'mode':'approved_semantic','notice':'현행 승인 자료의 의미 유사도 순입니다. 점수는 정확도 확률이 아니며 원문을 확인하세요.','hits':rank(q,records)}
+                    'element_id':e.id,'ordinal':e.ordinal,'location':e.location,'content':e.reviewed_text if e.reviewed_text is not None else e.original_text, 'search_context':db.get(ProjectDocument,v.document_id).title})
+        return {'mode':'approved_semantic','notice':'현행 승인 자료의 검색 적합도 순입니다. 의미·키워드·중량 조건을 함께 반영합니다. 점수는 정확도 확률이 아니며 원문을 확인하세요.','hits':rank(q,records)}
     for v in versions:
         if v.id not in current:continue
         run=latest_run(db,v)

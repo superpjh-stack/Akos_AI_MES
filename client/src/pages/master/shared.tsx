@@ -162,6 +162,8 @@ export function MasterFrame<T extends MasterRow>({
   filters,
   children,
   form,
+  overview,
+  syntheticSelect = false,
 }: {
   master: ReturnType<typeof useMaster<T>>;
   title: string;
@@ -170,6 +172,8 @@ export function MasterFrame<T extends MasterRow>({
   filters: Filter[];
   children: ReactNode;
   form: ReactNode;
+  overview?: ReactNode;
+  syntheticSelect?: boolean;
 }) {
   const {
     data,
@@ -192,6 +196,7 @@ export function MasterFrame<T extends MasterRow>({
           </button>
         )}
       </Head>
+      {overview}
       <section className="workspace-filters" aria-label="조회 조건">
         {filters.map(({ key, label, type, options }) => (
           <label className="field" key={key}>
@@ -223,16 +228,36 @@ export function MasterFrame<T extends MasterRow>({
             )}
           </label>
         ))}
-        <label className="workspace-synthetic">
-          <input
-            type="checkbox"
-            checked={params.get("include_synthetic") === "true"}
-            onChange={(event) =>
-              filter("include_synthetic", event.target.checked ? "true" : "")
-            }
-          />
-          가상 데이터 포함
-        </label>
+        {syntheticSelect ? (
+          <label className="field">
+            자료 범위
+            <select
+              value={
+                params.get("include_synthetic") === "true" ? "all" : "real"
+              }
+              onChange={(e) =>
+                filter(
+                  "include_synthetic",
+                  e.target.value === "all" ? "true" : "",
+                )
+              }
+            >
+              <option value="real">실제 기준</option>
+              <option value="all">전체 · 테스트 기준 포함</option>
+            </select>
+          </label>
+        ) : (
+          <label className="workspace-synthetic">
+            <input
+              type="checkbox"
+              checked={params.get("include_synthetic") === "true"}
+              onChange={(event) =>
+                filter("include_synthetic", event.target.checked ? "true" : "")
+              }
+            />
+            가상 데이터 포함
+          </label>
+        )}
       </section>
       <ErrorBox message={error} />
       {message && (

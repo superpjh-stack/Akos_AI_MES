@@ -316,7 +316,7 @@ export function DocumentLibrary({
         </form>
         <p className="muted padded">
           선택 프로젝트의 승인된 현행 자료만 검색합니다. 의미 검색은 표현이 다른
-          관련 본문을 유사도순으로 최대 30건 보여줍니다. 유사도는 정확도 확률이
+          의미·키워드·중량 조건을 반영하여 최대 30건을 보여줍니다. 검색 적합도는 정확도 확률이
           아닙니다.
         </p>
         <ErrorBox message={searchError} />
@@ -337,7 +337,7 @@ export function DocumentLibrary({
                   </strong>
                   <span>
                     {sourceLabel(h.location)}
-                    {h.score != null ? ` · 의미 유사도 ${h.score}` : ""}
+                    {h.score != null ? ` · 검색 적합도 ${h.score}` : ""}
                   </span>
                   <p>{h.text}</p>
                 </button>

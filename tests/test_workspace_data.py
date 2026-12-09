@@ -290,3 +290,38 @@ def test_training_readiness_filters_before_paging_and_distinguishes_zero(client,
     assert client.get(BASE + '/training', params={'readiness': 'ready'}).json()['total'] == 0
     restrict(db, settlements[0].project_id)
     assert client.get(BASE + '/training', params=params).status_code == 403
+
+
+def test_semantic_demo_search_scopes_sources_and_paginates(client,db,document_storage,monkeypatch):
+    from app.documents import intelligence
+    pid=new_project(client,'SAMPLE-LIBRARY-TEST',synthetic=True)
+    other=new_project(client,'OTHER-LIBRARY-TEST')
+    v=upload(client,pid,content=b'motor specification').json()['version']['id']
+    complete(db,v);approve(client,v)
+    draft=upload(client,pid,content=b'unapproved scan',filename='draft.txt').json()['version']['id'];complete(db,draft)
+    another=upload(client,other,content=b'private other project').json()['version']['id'];complete(db,another);approve(client,another)
+    observed=[]
+    def rank(query,records):
+        observed.extend(records)
+        return [r | {'text':r['content'],'score':.75} for r in records]
+    monkeypatch.setattr(intelligence,'rank',rank)
+    url=BASE+'/search'
+    params={'mode':'semantic','kind':'document','q':'lifting equipment','sample_only':True,'include_synthetic':True,'page_size':1}
+    response=client.get(url,params=params)
+    assert response.status_code==200,response.text
+    payload=response.json()
+    assert payload['total']==1 and payload['items'][0]['score']==.75
+    assert payload['items'][0]['source_filename']=='bom.txt'
+    assert payload['items'][0]['source_location']
+    assert observed[0]['target']==v and len(observed)==1
+    assert client.get(url,params=params|{'page':2}).json()['items']==[]
+    assert client.get(url,params=params|{'include_synthetic':False}).json()['total']==0
+    assert client.get(url,params=params|{'q':'x'}).status_code==422
+    assert client.get(url,params=params|{'kind':'process'}).status_code==422
+    catalog=client.get(BASE+'/demo-projects').json()['items']
+    assert len(catalog)==1 and catalog[0]['documents']==2 and catalog[0]['searchable']==1 and catalog[0]['review']==1
+    restrict(db,other)
+    observed.clear()
+    assert client.get(url,params=params).json()['total']==0
+    assert not observed
+    assert client.get(BASE+'/demo-projects').json()['items']==[]

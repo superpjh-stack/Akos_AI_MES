@@ -73,3 +73,8 @@ def sources(f: Annotated[DataFilters, Query()], request: Request, db: Session = 
 @router.get('/document-queue', dependencies=[area_access('data')], response_model=Page[DocumentQueueItem])
 def document_queue(f: Annotated[DocumentQueueFilters, Query()], request: Request, db: Session = DB):
     return data.document_queue(db, effective_page_size(db, request, f))
+
+
+@router.get('/demo-projects', dependencies=[area_access('data')])
+def demo_projects(db: Session = DB):
+    return data_search.demo_projects(db)

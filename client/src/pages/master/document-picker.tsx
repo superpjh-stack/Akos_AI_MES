@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { ProjectChoice } from "../system/shared";
 import { request } from "../../api";
 import { ErrorBox } from "../../components/common";
 import type { Evidence } from "../../workspace/types";
@@ -32,6 +33,7 @@ export function DocumentPicker({
   );
   const [versions, setVersions] = useState<LibraryVersion[]>([]);
   const [error, setError] = useState("");
+  const [loading,setLoading]=useState(false);
   const [includeSynthetic, setIncludeSynthetic] = useState(
     row?.is_synthetic ?? false,
   );
@@ -39,15 +41,16 @@ export function DocumentPicker({
   useEffect(() => {
     if (!/^[1-9]\d*$/.test(project)) return;
     let live = true;
+    setLoading(true);
     request<{ versions: LibraryVersion[] }>(
       `/library/projects/${project}/documents`,
     )
       .then((data) => {
-        if (live) setVersions(data.versions);
+        if (live) setVersions(data.versions ?? []);
       })
       .catch((reason: Error) => {
         if (live) setError(reason.message);
-      });
+      }).finally(()=>{if(live)setLoading(false);});
     return () => {
       live = false;
     };
@@ -59,21 +62,18 @@ export function DocumentPicker({
   return (
     <div className="master-evidence">
       <div className="master-fields">
-        <label className="field">
-          근거 프로젝트 ID
-          <input
-            type="number"
-            min="1"
-            step="1"
-            value={project}
-            onChange={(event) => {
-              setProject(event.target.value);
-              setVersion("");
-              setVersions([]);
-              setError("");
-            }}
-          />
-        </label>
+        <ProjectChoice
+          label="근거 프로젝트"
+          value={project ? Number(project) : null}
+          synthetic={includeSynthetic}
+          emptyLabel="프로젝트를 검색해 선택"
+          onChange={(id) => {
+            setProject(id ? String(id) : "");
+            setVersion("");
+            setVersions([]);
+            setError("");
+          }}
+        />
         <label className="field">
           첨부 문서 버전
           <select
@@ -101,23 +101,27 @@ export function DocumentPicker({
       {project && (
         <Link to={`/projects/${project}?tab=documents`}>프로젝트 자료실</Link>
       )}
-      <label className="workspace-synthetic">
-        <input
-          type="checkbox"
-          checked={includeSynthetic}
-          onChange={(event) => {
-            setIncludeSynthetic(event.target.checked);
+      <label className="field">
+        문서 검색 범위
+        <select
+          value={includeSynthetic ? "all" : "real"}
+          onChange={(e) => {
+            const include = e.target.value === "all";
+            setIncludeSynthetic(include);
             if (
-              !event.target.checked &&
+              !include &&
               versions.some(
                 (doc) => doc.is_synthetic && String(doc.id) === version,
               )
             )
               setVersion("");
           }}
-        />
-        가상 첨부 포함
+        >
+          <option value="real">실제 프로젝트·문서</option>
+          <option value="all">전체 · 테스트 자료 포함</option>
+        </select>
       </label>
+      {project && !error && (loading ? <p role="status">문서 버전을 불러오는 중…</p> : !visible.length && <p className="muted">현재 범위에 등록된 문서가 없습니다. 프로젝트 자료실에 문서를 등록하거나 검색 범위를 확인하세요.</p>)}
       <ErrorBox message={error} />
     </div>
   );

@@ -113,9 +113,20 @@ def logout(request: Request, db: Session = DB):
 
 @router.get('/api/users')
 def users(request: Request, db: Session = DB, role: Role | None = None, active: bool | None = None,
-          page: Annotated[int | None, Query(ge=1)] = None, page_size: Annotated[int, Query(ge=1, le=100)] = 25):
+          page: Annotated[int | None, Query(ge=1)] = None, page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+          q: Annotated[str, Query(max_length=100)] = "", unassigned: bool = False):
     admin(request)
+    unassigned_condition = (User.active & (User.role != 'admin') & ~select(ProjectMember.user_id).where(ProjectMember.user_id == User.id).exists())
+    summary = dict(db.execute(select(func.count(User.id).label('total'),
+        func.count(User.id).filter(User.active).label('active'),
+        func.count(User.id).filter(~User.active).label('inactive'),
+        func.count(User.id).filter(unassigned_condition).label('unassigned'))).mappings().one())
     query = select(User).order_by(User.id)
+    if q.strip():
+        term = q.strip().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        query = query.where(User.username.ilike(f'%{term}%', escape='\\') | User.display_name.ilike(f'%{term}%', escape='\\'))
+    if unassigned:
+        query = query.where(unassigned_condition)
     if role is not None:
         query = query.where(User.role == role)
     if active is not None:
@@ -132,7 +143,7 @@ def users(request: Request, db: Session = DB, role: Role | None = None, active: 
         labels[user_id][project_id] = f'{project_code} · {name}' + (' · 가상' if synthetic else '')
     for item in items:
         item['project_labels'] = labels[item['id']]
-    return dict(items=items, total=total, page=page, page_size=page_size)
+    return dict(items=items, total=total, page=page, page_size=page_size, summary=summary)
 
 
 def _account_audit_details(db, before, after):

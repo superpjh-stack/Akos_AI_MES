@@ -1,6 +1,7 @@
 """Local multilingual embeddings. Runtime never downloads models or transmits documents."""
 import os
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+import re
 import threading
 from functools import lru_cache
 import numpy as np
@@ -40,11 +41,24 @@ def rank(query, records):
                 raise QuoteError('search_scope', '검색 대상이 10,000개 구간을 초과했습니다. 프로젝트 자료를 나누어 조회하세요.', 422)
             passages.append((row, part))
     if not passages: return []
-    embeddings = encode([part for _, part in passages])
+    contexts = [(str(row.get('search_context', '')) + ' ' + part).strip() for row, part in passages]
+    embeddings = encode(contexts)
     scores = embeddings @ encode([query])[0]
+    terms = [re.sub(r'(에서|으로|정도의|을|를|의|와|과|은|는)$', '', token).lower()
+             for token in re.findall(r'[가-힣A-Za-z0-9]+', query)]
+    terms = [term for term in terms if len(term) >= 2]
+    def masses(text):
+        return {round(float(number) * (1000 if unit.lower() in ('톤','ton','t') else 1), 4)
+                for number, unit in re.findall(r'(\d+(?:\.\d+)?)\s*(kg|킬로그램|톤|ton|t)(?![A-Za-z])', text, re.I)}
+    requested_mass = masses(query)
     best = {}
     for (row, part), score in zip(passages, scores):
         key = row['element_id']
+        context = (str(row.get('search_context', '')) + ' ' + part).lower().replace(' ', '')
+        lexical = sum(term in context for term in terms) / max(1, len(terms))
+        candidate_mass = masses(context)
+        mass_bonus = (.25 if requested_mass & candidate_mass else -.2 if candidate_mass else 0) if requested_mass else 0
+        score = max(-1, min(1, .75 * float(score) + .25 * lexical + mass_bonus))
         if key not in best or score > best[key]['score']:
             best[key] = {k:v for k,v in row.items() if k != 'content'} | {'text': part, 'score': round(float(score), 4)}
     return sorted(best.values(), key=lambda hit: (-hit['score'], hit['element_id']))[:30]

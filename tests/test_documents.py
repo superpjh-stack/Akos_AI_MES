@@ -279,3 +279,15 @@ def test_document_ai_respects_project_and_role_permissions(client,db,storage,mon
     db.add(ProjectMember(user_id=user.id,project_id=pid));db.flush()
     assert client.get(url).status_code==200
     assert client.post(f'/api/library/versions/{v}/classify').status_code==403
+
+
+def test_semantic_rank_matches_mass_units_and_preserves_source(monkeypatch):
+    import numpy as np
+    from app.documents import intelligence
+    monkeypatch.setattr(intelligence,'encode',lambda texts: np.ones((len(texts),1))*.8)
+    records=[{'element_id':1,'content':'운반 하중 500kg','source':'a'},
+             {'element_id':2,'content':'운반 하중 2000kg','source':'b'}]
+    assert intelligence.rank('500kg 운반',records)[0]['element_id']==1
+    result=intelligence.rank('2톤 운반',records)
+    assert result[0]['element_id']==2
+    assert result[0]['source']=='b' and result[0]['text']=='운반 하중 2000kg'

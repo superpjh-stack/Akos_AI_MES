@@ -2,6 +2,7 @@
 
 from urllib.parse import urlencode
 
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import Date, and_, cast, func, literal, or_, select, union_all
 
 from app.api.workspace.policy import project_scope
@@ -25,6 +26,12 @@ def search(db, f):
     o, r, u, p, fat = PurchaseOrder, GoodsReceipt, MaterialUsage, ProcessResult, FatResult
     scope = _project_filters(db, Project.id, f)
     pday = cast(func.timezone('Asia/Seoul', p.started_at), Date)
+    semantic = f.mode == 'semantic'
+    if semantic and f.kind not in (None, 'document'):
+        from app.services.quotes import QuoteError
+        raise QuoteError('search_kind', 'AI 의미 검색은 승인 문서에서 사용할 수 있습니다.', 422)
+    if f.sample_only:
+        scope.extend([Project.project_code.startswith('SAMPLE-LIBRARY-'), Project.is_synthetic])
     selects = []
 
     def add(
@@ -40,21 +47,24 @@ def search(db, f):
         target,
         lot=None,
         ordinal=None,
+        location=None,
+        filename=None,
     ):
+        if semantic and kind != 'document': return
         if (f.kind and f.kind != kind) or (f.category and kind != 'document'):
             return
         provenance = or_(Project.is_synthetic, *synthetic)
         where = [*scope, *_dates(day, f, timestamp=False), *conditions]
         if not f.include_synthetic:
             where.append(~provenance)
-        if f.q:
+        if f.q and not semantic:
             where.append(
                 or_(label.icontains(f.q, autoescape=True), description.icontains(f.q, autoescape=True))
             )
         if f.lot:
             where.append(lot)
         snippet = func.left(description, 650)
-        if kind == 'document' and (f.q or f.lot):
+        if kind == 'document' and (f.q or f.lot) and not semantic:
             pos = func.strpos(func.lower(description), (f.q or f.lot).lower())
             snippet = func.substr(description, func.greatest(1, pos - 80), 650)
         selects.append(
@@ -64,9 +74,12 @@ def search(db, f):
                 model.id,
                 project.label('project_id'),
                 Project.project_code,
+                Project.name.label("project_name"),
                 day.label('day'),
                 label.label('label'),
-                snippet.label('description'),
+                (description if semantic else snippet).label('description'),
+                (location if location is not None else literal(None, JSONB)).label('source_location'),
+                (filename if filename is not None else literal(None)).label('source_filename'),
                 provenance.label('is_synthetic'),
                 target.label('target'),
                 (ordinal if ordinal is not None else literal(0)).label('ordinal'),
@@ -216,11 +229,29 @@ def search(db, f):
             c.id,
             content.icontains(f.lot or '', autoescape=True),
             elem.ordinal,
+            elem.location,
+            select(v.filename).where(v.id == c.id).correlate(current).scalar_subquery(),
         )
     if not selects:
         return {'items': [], 'total': 0, 'page': f.page, 'page_size': f.page_size}
     rows = union_all(*selects).cte() if len(selects) > 1 else selects[0].cte()
-    page = snapshot_page(db, rows, f, ('day', 'kind', 'id'))
+    if semantic:
+        if not f.q or len(f.q.strip()) < 2:
+            from app.services.quotes import QuoteError
+            raise QuoteError('search_question', '찾고 싶은 내용을 두 글자 이상 입력하세요.', 422)
+        candidates = [dict(row) for row in db.execute(select(rows).limit(10001)).mappings()]
+        if len(candidates) > 10000:
+            from app.services.quotes import QuoteError
+            raise QuoteError('search_scope', '검색 범위가 큽니다. 프로젝트나 자료 종류를 선택하세요.', 422)
+        from app.documents.intelligence import rank
+        ranked = rank(f.q, [row | {'element_id': row['id'], 'content': row['description'], 'search_context':row['project_name'] + ' ' + row['label']} for row in candidates])
+        for row in ranked:
+            row['description'] = row.pop('text')
+            row.pop('element_id', None)
+        start = (f.page - 1) * f.page_size
+        page = {'items': ranked[start:start+f.page_size], 'total':len(ranked), 'page':f.page,'page_size':f.page_size}
+    else:
+        page = snapshot_page(db, rows, f, ('day', 'kind', 'id'))
     for hit in page['items']:
         kind, project, target = hit['kind'], hit['project_id'], hit.pop('target')
         ordinal = hit.pop('ordinal')
@@ -247,3 +278,18 @@ def search(db, f):
             query['include_synthetic'] = 'true'
         hit['href'] = paths[kind] + '?' + urlencode(query)
     return page
+
+
+def demo_projects(db):
+    from app.api.workspace.data_contracts import DataFilters
+    from app.services.workspace.data import document_queue_rows
+    projects = db.scalars(select(Project).where(project_scope(db,Project.id),Project.is_synthetic,Project.project_code.startswith('SAMPLE-LIBRARY-')).order_by(Project.project_code)).all()
+    result=[]
+    for project in projects:
+        rows=db.execute(document_queue_rows(db,DataFilters(project_id=project.id,include_synthetic=True))).mappings().all()
+        documents=db.scalar(select(func.count()).select_from(ProjectDocument).where(ProjectDocument.project_id==project.id))
+        result.append({'id':project.id,'project_code':project.project_code,'name':project.name,
+            'documents':documents,'versions':len(rows),
+            'searchable':sum(bool(row['is_current']) and row['run_status']=='ready' for row in rows),
+            'review':sum(row['review_status']=='draft' for row in rows)})
+    return {'items':result}

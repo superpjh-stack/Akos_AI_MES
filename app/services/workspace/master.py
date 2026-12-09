@@ -197,6 +197,10 @@ def list_rows(db, kind, filters):
             conditions.append(getattr(model, key) == value)
     if model is QualityStandard and filters.name:
         conditions.append(model.name.icontains(filters.name, autoescape=True))
+    if model is MasterCode and filters.name:
+        conditions.append(or_(model.code.icontains(filters.name, autoescape=True),
+                              model.label.icontains(filters.name, autoescape=True),
+                              model.specification.icontains(filters.name, autoescape=True)))
     if model is not MasterCode and filters.applied_on:
         on = filters.applied_on
         active_on = _active_on(model, on)

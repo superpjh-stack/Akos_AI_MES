@@ -59,6 +59,7 @@ class NotificationUpdate(NotificationInput):
 
 
 class NotificationOut(NotificationUpdate):
+    project_label: str | None = None
     id: int
     is_synthetic: bool
     updated_by: str
@@ -75,6 +76,7 @@ class LogFilters(Filters):
     kind: Literal['security', 'operation'] = 'security'
     actor: LogTerm | None = None
     action: LogTerm | None = None
+    target: LogTerm | None = None
 
 
 def effective_page_size(db, request, filters):

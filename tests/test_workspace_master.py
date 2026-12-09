@@ -191,3 +191,15 @@ def test_synthetic_approval_does_not_block_retiring_a_real_revision(client, db):
     assert client.get(path, params=query).json()['items'] == []
     mixed = client.get(path, params={**query, 'include_synthetic': 'true'}).json()['items']
     assert [row['id'] for row in mixed] == [synthetic_draft['id']]
+
+
+def test_codes_search_name_code_and_spec_before_pagination(client):
+    for payload in [dict(group='item',code='MOTOR-01',label='서보 모터',specification='750W 정격'),dict(group='equipment',code='EQ-01',label='조립 설비',specification='모터 체결'),dict(group='item',code='OTHER',label='베어링')]:
+        assert client.post(BASE+'/codes',json=payload).status_code==201
+    def search(**params):return client.get(BASE+'/codes',params=params).json()
+    assert search(name='모터',page_size=1)['total']==2
+    assert search(name='motor-01')['items'][0]['label']=='서보 모터'
+    assert search(name='750W')['total']==1
+    assert search(name='모터',group='equipment')['total']==1
+    assert search(name='%')['total']==0
+    assert search(name='모터',active=False)['total']==0

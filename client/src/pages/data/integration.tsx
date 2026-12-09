@@ -1,3 +1,4 @@
+import { LibraryDemo } from "./library-demo";
 import { useSearchParams } from "react-router-dom";
 import { useCallback, useState } from "react";
 import { Database, FileCheck2, FolderOpen } from "lucide-react";
@@ -75,6 +76,7 @@ export function Integration({
         </div>
         <Database size={46} aria-hidden="true" />
       </header>
+      <LibraryDemo />
       <nav className="tabs" aria-label="자료 관리 방식">
         <button
           aria-pressed={!byKind}

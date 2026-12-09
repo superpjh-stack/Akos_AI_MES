@@ -282,3 +282,63 @@ it("filters accounts and assigns a searched project through the existing account
     ),
   ).toBe(true);
 });
+
+it("searches all accounts and opens the unassigned workflow with clear role guidance", async () => {
+  const fetch = mockApi(() => ({...emptyPage,summary:{total:9,active:6,inactive:3,unassigned:2}}));
+  render(<MemoryRouter><Accounts /></MemoryRouter>);
+  fireEvent.change(screen.getByRole('searchbox',{name:'사용자 검색'}),{target:{value:'구매'}});
+  fireEvent.click(screen.getByRole('button',{name:'검색'}));
+  await waitFor(()=>expect(fetch.mock.calls.some(([raw])=>new URL(raw,'http://test').searchParams.get('q')==='구매')).toBe(true));
+  fireEvent.click(screen.getByRole('button',{name:/프로젝트 미배정/}));
+  await waitFor(()=>expect(fetch.mock.calls.some(([raw])=>{
+    const p=new URL(raw,'http://test').searchParams;
+    return p.get('unassigned')==='true' && !p.has('q');
+  })).toBe(true));
+  fireEvent.click(screen.getByRole('button',{name:'계정 등록'}));
+  expect(screen.getByText('배정된 프로젝트를 조회합니다. 업무 데이터 수정 권한은 없습니다.')).toBeTruthy();
+  expect(screen.getByLabelText('비밀번호 (12자 이상)').getAttribute('minlength')).toBe('12');
+  expect(screen.getByText('프로젝트를 배정하지 않으면 프로젝트 업무 데이터를 조회할 수 없습니다.')).toBeTruthy();
+});
+
+it("filters failed logins and follows a target from readable log details", async () => {
+  const fetch=mockApi(()=>({...emptyPage,total:1,items:[{id:7,at:'2026-12-10T00:00:00Z',actor:'admin',action:'login.failed',target:'buyer_test',project_id:null,details:null}]}));
+  render(<MemoryRouter><SystemLogs /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button',{name:'로그인 실패'}));
+  await waitFor(()=>expect(fetch.mock.calls.some(([raw])=>new URL(raw,'http://test').searchParams.get('action')==='login.failed')).toBe(true));
+  fireEvent.click(await screen.findByRole('button',{name:'상세 보기'}));
+  fireEvent.click(screen.getByRole('button',{name:'같은 대상 기록'}));
+  await waitFor(()=>expect(fetch.mock.calls.some(([raw])=>new URL(raw,'http://test').searchParams.get('target')==='buyer_test')).toBe(true));
+});
+
+it("starts a FAT alert with the quality role and clears preview when conditions change", async () => {
+  const fetch=mockApi(({pathname})=>pathname.endsWith('/preview')?{as_of:'2026-12-10T00:00:00Z',observed_count:2,threshold_met:true,recipient_count:1,status:'eligible'}:emptyPage);
+  render(<MemoryRouter><NotificationRules /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button',{name:'최종 FAT 불합격 설정'}));
+  expect((screen.getByLabelText('알림 유형') as HTMLSelectElement).value).toBe('fat_failures');
+  expect((screen.getByLabelText('수신 역할') as HTMLSelectElement).value).toBe('quality');
+  expect(fetch.mock.calls.filter(([,init])=>init.method==='POST')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button',{name:'화면 알림 미리보기'}));
+  expect(await screen.findByRole('status',{name:'미리보기 결과'})).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('임계 건수'),{target:{value:'3'}});
+  expect(screen.queryByRole('status',{name:'미리보기 결과'})).toBeNull();
+  expect(fetch.mock.calls.filter(([,init])=>init.method==='POST')).toHaveLength(1);
+});
+
+it("keeps setting drafts during service refresh and restores inputs without writing", async () => {
+ const values={equipment_stale_minutes:12,default_page_size:50,notification_retention_days:60};
+ const fetch=mockApi(({pathname})=>pathname.endsWith('/connections')?[{service:'document_ingestion',status:'configured',last_seen:null,description:'로컬 저장소'}]:{version:2,values,updated_by:'admin',updated_at:null});
+ render(<MemoryRouter><SystemSettings onPageSizeChange={vi.fn()}/></MemoryRouter>);
+ const input=await screen.findByLabelText('설비 미확인 기준 (분)') as HTMLInputElement;
+ expect((screen.getByRole('button',{name:'저장'}) as HTMLButtonElement).disabled).toBe(true);
+ fireEvent.change(input,{target:{value:'20'}});
+ expect(screen.getByText('12분 → 20분')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'상태 새로고침'}));
+ await waitFor(()=>expect(fetch.mock.calls.filter(([path])=>path.includes('/connections')).length).toBe(2));
+ expect(input.value).toBe('20');
+ fireEvent.click(screen.getByRole('button',{name:'입력 취소'}));
+ expect(input.value).toBe('12');
+ fireEvent.click(screen.getByRole('button',{name:'기본값 불러오기'}));
+ expect(input.value).toBe('5');
+ expect(fetch.mock.calls.some(([,init])=>init.method==='PUT')).toBe(false);
+ expect(screen.getByText(/설정됨은 파일 수집이나 연결 성공을 보장하지 않습니다/)).toBeTruthy();
+});

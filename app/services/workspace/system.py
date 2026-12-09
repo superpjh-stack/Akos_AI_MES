@@ -33,7 +33,12 @@ def rules(db, filters):
         value = getattr(filters, name)
         if value is not None:
             q = q.where(getattr(model, name) == value)
-    return _page(db, q, filters, (model.updated_at.desc(), model.id.desc()), records=True)
+    page = _page(db, q, filters, (model.updated_at.desc(), model.id.desc()), records=True)
+    ids = [row.project_id for row in page['items'] if row.project_id is not None]
+    labels = {p.id: f'{p.project_code} · {p.name}' for p in db.scalars(select(Project).where(Project.id.in_(ids)))}
+    for row in page['items']:
+        row.project_label = labels.get(row.project_id)
+    return page
 
 
 def save_rule(db, body, rule_id=None):
@@ -133,6 +138,12 @@ def logs(db, filters):
         value = getattr(filters, key)
         if value:
             q = q.where(getattr(model, key).icontains(value, autoescape=True))
+    if filters.target:
+        if security:
+            q = q.where(model.target.icontains(filters.target, autoescape=True))
+        else:
+            from sqlalchemy import cast, String
+            q = q.where(cast(model.entity_id, String).icontains(filters.target, autoescape=True))
     page = _page(db, q, filters, (model.created_at.desc(), model.id.desc()))
     entries = []
     for result in page['items']:

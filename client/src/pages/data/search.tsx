@@ -1,3 +1,5 @@
+import { LibraryDemo } from "./library-demo";
+import { sourceLabel } from "../documents";
 import {
   useEffect,
   useRef,
@@ -41,6 +43,9 @@ function Highlight({ text, terms }: { text: string; terms: string[] }) {
   return <>{parts}</>;
 }
 type Hit = {
+  score?: number | null;
+  source_location?: Record<string, any> | null;
+  source_filename?: string | null;
   id: number;
   kind: string;
   project_code: string;
@@ -58,9 +63,14 @@ export function SearchView({
   const [, setParams] = useSearchParams();
   const appliedQ = state.params.get("q") ?? "",
     appliedLot = state.params.get("lot") ?? "";
+  const appliedMode =
+    state.params.get("mode") === "semantic" ? "semantic" : "keyword";
+  const [mode, setMode] = useState(appliedMode);
+  useEffect(() => setMode(appliedMode), [appliedMode]);
   const [query, setQuery] = useState(appliedQ),
     [lot, setLot] = useState(appliedLot);
   const [retry, setRetry] = useState(0);
+  const [exportMessage, setExportMessage] = useState("");
   const [layout, setLayout] = useState("list");
   const previewRef = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState<{
@@ -78,6 +88,8 @@ export function SearchView({
     {
       ...state.query,
       kind,
+      mode: appliedMode,
+      sample_only: state.params.get("sample_only") === "true",
       category: state.params.get("category"),
       lot: appliedLot,
       q: appliedQ,
@@ -92,6 +104,7 @@ export function SearchView({
           (row) => `${row.kind}:${row.id}:${row.href}` === selected.key,
         )
       : data?.items[0];
+  useEffect(() => setExportMessage(""), [detail?.href, detail?.id, context]);
   function submit(event: FormEvent) {
     event.preventDefault();
     const next = new URLSearchParams(state.params);
@@ -102,6 +115,8 @@ export function SearchView({
       if (value) next.set(key, value);
       else next.delete(key);
     }
+    next.set("mode", mode);
+    if (mode === "semantic") next.set("kind", "document");
     next.delete("page");
     setParams(next);
     setRetry((n) => n + 1);
@@ -110,7 +125,11 @@ export function SearchView({
     const next = new URLSearchParams(state.params);
     if (value) next.set("kind", value);
     else next.delete("kind");
-    if (value !== "document") next.delete("category");
+    if (value !== "document") {
+      next.delete("category");
+      next.delete("mode");
+      setMode("keyword");
+    }
     next.delete("page");
     setParams(next);
   }
@@ -129,8 +148,24 @@ export function SearchView({
     next.delete("page");
     setParams(next);
   }
+  function sampleSearch(question: string) {
+    setParams(
+      new URLSearchParams({
+        mode: "semantic",
+        kind: "document",
+        sample_only: "true",
+        include_synthetic: "true",
+        q: question,
+      }),
+    );
+  }
   const conditions = [
-    ["q", "키워드", appliedQ],
+    ["q", appliedMode === "semantic" ? "질문" : "키워드", appliedQ],
+    [
+      "sample_only",
+      "자료 범위",
+      state.params.get("sample_only") === "true" ? "샘플 프로젝트만" : "",
+    ],
     ["lot", "LOT", appliedLot],
     [
       "project_id",
@@ -166,6 +201,7 @@ export function SearchView({
           자료 등록·검수
         </Link>
       </header>
+      <LibraryDemo search={sampleSearch} />
       <section className="history-search">
         <h2>어떤 자료가 필요하신가요?</h2>
         <div className="search-shortcuts" aria-label="견적 자료 빠른 조회">
@@ -184,12 +220,25 @@ export function SearchView({
         </div>
         <form onSubmit={submit}>
           <label className="field">
+            검색 방식
+            <select value={mode} onChange={(e) => setMode(e.target.value)}>
+              <option value="keyword">키워드 · 업무 기록과 문서</option>
+              <option value="semantic">AI 의미 검색 · 승인 문서</option>
+            </select>
+          </label>
+          <label className="field">
             키워드
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="자재명, 공정명, 시험 항목, 문서 내용"
+              placeholder={
+                mode === "semantic"
+                  ? "예: 2톤 금형을 들어 올리는 설비의 견적과 납기"
+                  : "자재명, 공정명, 시험 항목, 문서 내용"
+              }
+              required={mode === "semantic"}
+              minLength={mode === "semantic" ? 2 : undefined}
               maxLength={100}
             />
           </label>
@@ -209,18 +258,19 @@ export function SearchView({
           </button>
         </form>
         <p>
-          키워드 검색입니다. 입력 후 자료 조회를 누르세요. 키워드와 LOT를 함께
-          입력하면 두 조건을 모두 적용합니다.
+          {mode === "semantic"
+            ? "찾고 싶은 내용을 문장으로 입력하세요. 권한이 있는 프로젝트의 현행 승인 문서를 검색 적합도순으로 찾습니다."
+            : "입력 후 자료 조회를 누르세요. 키워드와 LOT를 함께 입력하면 두 조건을 모두 적용합니다."}
         </p>
-        {(query !== appliedQ || lot !== appliedLot) && (
+        {(query !== appliedQ || lot !== appliedLot || mode !== appliedMode) && (
           <p role="status">입력한 검색어가 아직 결과에 적용되지 않았습니다.</p>
         )}
       </section>
       <div className="search-ai-entry">
         <div>
-          <strong>표현이 달라도 비슷한 자료를 찾고 싶다면</strong>
+          <strong>저장된 원본과 개정 이력까지 확인하려면</strong>
           <p>
-            프로젝트 자료실의 AI 의미 검색을 사용하세요. 이 화면의
+            프로젝트 자료실에서 원본·개정·검수 상태를 확인하세요. 이 화면의
             키워드·기간·LOT 조건은 전달되지 않습니다.
           </p>
         </div>
@@ -283,6 +333,13 @@ export function SearchView({
               : "조회 중"}
           </strong>
         </div>
+        {appliedMode === "semantic" && (
+          <p className="notice">
+            AI 의미 검색 · 유사도순 후보 최대 30건입니다. 점수는 정확도 확률이
+            아닙니다. 생성 답변이 아닌 의미·키워드·하중 단위 일치를 함께 반영한 원문 발췌를 보여주며 금액·단위는 원본에서
+            확인하세요.
+          </p>
+        )}
         <p className="muted">
           적용 검색어 · {appliedQ || "전체 키워드"} / LOT ·{" "}
           {appliedLot || "전체"}
@@ -311,6 +368,7 @@ export function SearchView({
                   "end",
                   "kind",
                   "category",
+                  "sample_only",
                 ])
               }
             >
@@ -361,6 +419,9 @@ export function SearchView({
                         {kindLabels[row.kind] ?? row.kind}
                       </span>
                       <small>
+                        {row.score != null && (
+                          <span>검색 적합도 {row.score.toFixed(3)} · </span>
+                        )}
                         <b>{row.project_code}</b> · 기준일 {row.day}
                         {row.is_synthetic ? " · 가상" : ""}
                       </small>
@@ -444,6 +505,22 @@ export function SearchView({
                         {kindLabels[detail.kind] ?? detail.kind}
                       </span>
                       <h3>{detail.label}</h3>
+                      {detail.source_filename && (
+                        <p>
+                          <b>원본 파일</b> {detail.source_filename}
+                        </p>
+                      )}
+                      {detail.source_location && (
+                        <p>
+                          <b>근거 위치</b> {sourceLabel(detail.source_location)}
+                        </p>
+                      )}
+                      {detail.score != null && (
+                        <p>
+                          검색 적합도 {detail.score.toFixed(3)} · 확률이 아닌
+                          비교 점수
+                        </p>
+                      )}
                       <p>
                         {detail.project_code} · 기준일 {detail.day}
                         {detail.is_synthetic ? " · 가상" : ""}
@@ -470,6 +547,14 @@ export function SearchView({
                       >
                         원본 기록 열기
                       </Link>
+                      <button className="secondary" onClick={() => {
+                        const text = ["ACOS 검색 근거 발췌 · 전체 원문이 아닙니다", `프로젝트: ${detail.project_code}`, `자료: ${detail.label}`, `원본 파일: ${detail.source_filename || "업무 기록"}`, `위치: ${detail.source_location ? sourceLabel(detail.source_location) : "원본 확인"}`, `샘플 여부: ${detail.is_synthetic ? "가상 샘플 · 실무 사용 금지" : "실제 자료"}`, "", detail.description, "", `원본: ${window.location.origin}${detail.href}`].join("\n");
+                        const url = URL.createObjectURL(new Blob([text], {type: "text/plain;charset=utf-8"}));
+                        const link = document.createElement("a"); link.href = url; link.download = "ACOS_검색근거.txt"; link.click();
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                        setExportMessage("출처와 원문 발췌의 다운로드를 요청했습니다. 전체 자료는 원본 기록에서 확인하세요.");
+                      }}>근거 발췌 저장 (.txt)</button>
+                      {exportMessage && <p role="status">{exportMessage}</p>}
                     </>
                   ) : (
                     <p className="muted">
