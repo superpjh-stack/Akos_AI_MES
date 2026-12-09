@@ -215,14 +215,16 @@ test("LOT filters and explicit document category resolve source links", async ()
   ).toBe(true);
   expect(screen.queryByRole("checkbox", { name: /가상/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "내용·연결 근거 확인" }));
-  const dialog = screen.getByRole("dialog");
+  const dialog = screen.getByRole("complementary", {
+    name: "검색 결과 내용·근거",
+  });
   expect(
     within(dialog)
       .getByRole("link", { name: "원본 기록 열기" })
       .getAttribute("href"),
   ).toContain("version_id=4");
   expect(within(dialog).getByText(/검수된 본문에서 찾은/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "작업 상세 닫기" }));
+  fireEvent.click(screen.getByRole("button", { name: "미리보기 닫기" }));
   fireEvent.change(screen.getByLabelText("원자료 유형"), {
     target: { value: "process" },
   });
@@ -769,4 +771,85 @@ test("training candidates explain zero versus missing and filter the full query"
   expect(filtered.searchParams.get("project_id")).toBe("21");
   expect(filtered.searchParams.get("include_synthetic")).toBe("true");
   expect(filtered.searchParams.get("page")).toBe("1");
+});
+
+test("search preview changes without refetching and quote shortcuts retain project scope", async () => {
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    urls.push(url);
+    return {
+      ok: true,
+      json: async () =>
+        page(
+          url.includes("/data/search")
+            ? [
+                {
+                  id: 1,
+                  kind: "document",
+                  project_code: "P2",
+                  label: "첫 자료",
+                  description: "첫 근거",
+                  day: "2026-12-01",
+                  href: "/projects/2?tab=documents&version_id=1",
+                },
+                {
+                  id: 2,
+                  kind: "document",
+                  project_code: "P2",
+                  label: "두 번째 자료",
+                  description: "다른 근거",
+                  day: "2026-12-02",
+                  href: "/projects/2?tab=documents&version_id=2",
+                },
+              ]
+            : [],
+        ),
+    };
+  });
+  render(
+    <MemoryRouter
+      initialEntries={[
+        "/data/search?project_id=2&include_synthetic=true&page=3&q=모터",
+      ]}
+    >
+      <DataWorkspace screen="T02" user={{ role: "viewer" }} />
+    </MemoryRouter>,
+  );
+  const source = await screen.findByRole("link", { name: "두 번째 자료" });
+  const requests = urls.length;
+  fireEvent.click(
+    within(source.closest("article")!).getByRole("button", {
+      name: "내용·연결 근거 확인",
+    }),
+  );
+  const preview = within(
+    screen.getByRole("complementary", { name: "검색 결과 내용·근거" }),
+  );
+  expect(preview.getByRole("heading", { name: "두 번째 자료" })).toBeTruthy();
+  expect(
+    preview.getByRole("link", { name: "원본 기록 열기" }).getAttribute("href"),
+  ).toContain("version_id=2");
+  expect(urls.length).toBe(requests);
+  expect(
+    screen
+      .getByRole("link", { name: "프로젝트 자료실에서 AI 검색" })
+      .getAttribute("href"),
+  ).toBe("/projects/2?tab=documents&include_synthetic=true");
+  fireEvent.click(screen.getByRole("button", { name: "견적·계약 찾기" }));
+  await waitFor(() =>
+    expect(
+      urls.some((raw) => {
+        const query = new URL(raw, "http://test").searchParams;
+        return (
+          query.get("category") === "견적·계약" &&
+          query.get("kind") === "document" &&
+          query.get("project_id") === "2" &&
+          query.get("q") === "모터" &&
+          query.get("include_synthetic") === "true" &&
+          query.get("page") !== "3"
+        );
+      }),
+    ).toBe(true),
+  );
+  await waitFor(() => expect(within(screen.getByRole("complementary", { name: "검색 결과 내용·근거" })).getByRole("heading", { name: "첫 자료" })).toBeTruthy());
 });

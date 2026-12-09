@@ -1,10 +1,15 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Search, Files } from "lucide-react";
+import { Search } from "lucide-react";
 import type { Page } from "../../workspace/types";
 import { Filters, Pager } from "../fat/shared";
 import { LoadState, useProcessData } from "../process/shared";
-import { ProductionDialog } from "../dashboard/production-detail";
 import { kindLabels, Select, useDataFilters } from "./shared";
 import { categories } from "./document-queue";
 
@@ -56,7 +61,8 @@ export function SearchView({
   const [query, setQuery] = useState(appliedQ),
     [lot, setLot] = useState(appliedLot);
   const [retry, setRetry] = useState(0);
-  const [layout, setLayout] = useState("cards");
+  const [layout, setLayout] = useState("list");
+  const previewRef = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState<{
     key: string;
     context: string;
@@ -77,6 +83,7 @@ export function SearchView({
       q: appliedQ,
     },
     retry,
+    true,
   );
   const data = response?.data;
   const detail =
@@ -84,7 +91,7 @@ export function SearchView({
       ? data?.items.find(
           (row) => `${row.kind}:${row.id}:${row.href}` === selected.key,
         )
-      : undefined;
+      : data?.items[0];
   function submit(event: FormEvent) {
     event.preventDefault();
     const next = new URLSearchParams(state.params);
@@ -146,18 +153,35 @@ export function SearchView({
         : "등록된 업무 기록과 입고·생산 LOT 연결을 바탕으로 조회합니다.";
   return (
     <div className="purchase-workbench data-search-workbench">
-      <header className="purchase-hero">
+      <header className="order-compact-header">
         <div>
-          <span className="purchase-eyebrow">DATA EXPLORER</span>
-          <h2>찾는 자료에서, 확인할 근거까지.</h2>
-          <p>
-            입고·자재 투입·공정·FAT 기록과 현행 승인 문서를 함께 찾아보세요.
-          </p>
+          <span className="purchase-eyebrow">PROJECT DATA SEARCH</span>
+          <h2>견적의 근거가 되는 자료 찾기</h2>
+          <p>프로젝트 문서와 업무 기록을 검색하고 원본까지 확인하세요.</p>
         </div>
-        <Files size={46} aria-hidden="true" />
+        <Link
+          className="secondary search-source-link"
+          to={`/data/integration${state.query.project_id ? `?project_id=${state.query.project_id}${state.query.include_synthetic ? "&include_synthetic=true" : ""}` : ""}`}
+        >
+          자료 등록·검수
+        </Link>
       </header>
       <section className="history-search">
-        <h2>키워드 또는 LOT로 찾기</h2>
+        <h2>어떤 자료가 필요하신가요?</h2>
+        <div className="search-shortcuts" aria-label="견적 자료 빠른 조회">
+          {["고객 요구사항", "견적·계약", "설계·BOM", "정산·회고"].map(
+            (value) => (
+              <button
+                key={value}
+                className="secondary"
+                aria-pressed={state.params.get("category") === value}
+                onClick={() => category(value)}
+              >
+                {value} 찾기
+              </button>
+            ),
+          )}
+        </div>
         <form onSubmit={submit}>
           <label className="field">
             키워드
@@ -185,13 +209,34 @@ export function SearchView({
           </button>
         </form>
         <p>
-          입력 후 자료 조회를 누르세요. 키워드와 LOT를 함께 입력하면 두 조건을
-          모두 적용합니다.
+          키워드 검색입니다. 입력 후 자료 조회를 누르세요. 키워드와 LOT를 함께
+          입력하면 두 조건을 모두 적용합니다.
         </p>
         {(query !== appliedQ || lot !== appliedLot) && (
           <p role="status">입력한 검색어가 아직 결과에 적용되지 않았습니다.</p>
         )}
       </section>
+      <div className="search-ai-entry">
+        <div>
+          <strong>표현이 달라도 비슷한 자료를 찾고 싶다면</strong>
+          <p>
+            프로젝트 자료실의 AI 의미 검색을 사용하세요. 이 화면의
+            키워드·기간·LOT 조건은 전달되지 않습니다.
+          </p>
+        </div>
+        <Link
+          className="secondary search-source-link"
+          to={
+            state.query.project_id
+              ? `/projects/${state.query.project_id}?tab=documents${state.query.include_synthetic ? "&include_synthetic=true" : ""}`
+              : "/data/integration"
+          }
+        >
+          {state.query.project_id
+            ? "프로젝트 자료실에서 AI 검색"
+            : "AI 검색할 프로젝트 선택"}
+        </Link>
+      </div>
       <nav className="tabs" aria-label="조회 자료 유형">
         {Object.entries({ "": "전체 자료", ...kindLabels }).map(
           ([key, label]) => (
@@ -291,65 +336,148 @@ export function SearchView({
         {response?.error && (
           <button onClick={() => setRetry((n) => n + 1)}>자료 다시 조회</button>
         )}
+        {data && response?.error && (
+          <p role="status">
+            마지막 조회 결과입니다. 다시 조회해 최신 상태를 확인하세요.
+          </p>
+        )}
         {data && (
           <>
-            <div
-              className={`data-search-results ${layout === "list" ? "compact" : ""}`}
-            >
-              {data.items.map((row) => (
-                <article
-                  key={`${row.kind}:${row.id}:${row.href}`}
-                  className="data-search-card"
+            <p className="muted">
+              현재 페이지 {data.items.length}건 · 목록에서 내용을 확인한 뒤
+              원본을 열 수 있습니다.
+            </p>
+            <div className="search-results-workspace">
+              <div
+                className={`data-search-results ${layout === "list" ? "compact" : ""}`}
+              >
+                {data.items.map((row) => (
+                  <article
+                    key={`${row.kind}:${row.id}:${row.href}`}
+                    className={`data-search-card ${detail && `${detail.kind}:${detail.id}:${detail.href}` === `${row.kind}:${row.id}:${row.href}` ? "is-selected" : ""}`}
+                  >
+                    <div>
+                      <span className="precheck-status">
+                        {kindLabels[row.kind] ?? row.kind}
+                      </span>
+                      <small>
+                        <b>{row.project_code}</b> · 기준일 {row.day}
+                        {row.is_synthetic ? " · 가상" : ""}
+                      </small>
+                    </div>
+                    <h3>
+                      <Link to={row.href}>
+                        <Highlight text={row.label} terms={terms} />
+                      </Link>
+                    </h3>
+                    <p className="data-search-description">
+                      <Highlight
+                        text={
+                          row.description ||
+                          "표시할 설명이 없습니다. 원본 기록을 확인하세요."
+                        }
+                        terms={terms}
+                      />
+                    </p>
+                    <footer>
+                      <small>
+                        {row.kind === "document"
+                          ? "현행 승인 문서 본문"
+                          : "등록된 업무 기록"}
+                      </small>
+                      <Link
+                        className="primary search-source-link"
+                        to={row.href}
+                        aria-label={`${row.label} 원본 열기`}
+                      >
+                        원본 열기
+                      </Link>
+                      <button
+                        aria-pressed={
+                          detail?.id === row.id &&
+                          detail?.kind === row.kind &&
+                          detail?.href === row.href
+                        }
+                        onClick={() => {
+                          setSelected({
+                            key: `${row.kind}:${row.id}:${row.href}`,
+                            context,
+                          });
+                          if (
+                            window.matchMedia?.("(max-width: 1000px)").matches
+                          )
+                            previewRef.current?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "start",
+                            });
+                        }}
+                      >
+                        내용·연결 근거 확인
+                      </button>
+                    </footer>
+                  </article>
+                ))}
+              </div>
+              {data.items.length > 0 && (
+                <aside
+                  ref={previewRef}
+                  className="order-detail-pane search-preview"
+                  aria-label="검색 결과 내용·근거"
                 >
-                  <div>
-                    <span className="precheck-status">
-                      {kindLabels[row.kind] ?? row.kind}
-                    </span>
-                    <small>
-                      <b>{row.project_code}</b> · 기준일 {row.day}
-                      {row.is_synthetic ? " · 가상" : ""}
-                    </small>
-                  </div>
-                  <h3>
-                    <Link to={row.href}>
-                      <Highlight text={row.label} terms={terms} />
-                    </Link>
-                  </h3>
-                  <p className="data-search-description">
-                    <Highlight
-                      text={
-                        row.description ||
-                        "표시할 설명이 없습니다. 원본 기록을 확인하세요."
-                      }
-                      terms={terms}
-                    />
-                  </p>
-                  <footer>
-                    <small>
-                      {row.kind === "document"
-                        ? "현행 승인 문서 본문"
-                        : "등록된 업무 기록"}
-                    </small>
-                    <Link
-                      className="primary search-source-link"
-                      to={row.href}
-                      aria-label={`${row.label} 원본 열기`}
-                    >
-                      원본 열기
-                    </Link>
-                    <button
-                      onClick={() =>
-                        setSelected({
-                          key: `${row.kind}:${row.id}:${row.href}`,
-                          context,
-                        })
-                      }
-                    >
-                      내용·연결 근거 확인
-                    </button>
-                  </footer>
-                </article>
-              ))}
+                  <header>
+                    <div>
+                      <span className="purchase-eyebrow">SOURCE PREVIEW</span>
+                      <h3>내용·연결 근거</h3>
+                    </div>
+                    {detail && (
+                      <button
+                        className="secondary"
+                        onClick={() => setSelected({ key: "", context })}
+                      >
+                        미리보기 닫기
+                      </button>
+                    )}
+                  </header>
+                  {detail ? (
+                    <>
+                      <span className="precheck-status">
+                        {kindLabels[detail.kind] ?? detail.kind}
+                      </span>
+                      <h3>{detail.label}</h3>
+                      <p>
+                        {detail.project_code} · 기준일 {detail.day}
+                        {detail.is_synthetic ? " · 가상" : ""}
+                      </p>
+                      <section className="search-preview-content">
+                        <h4>조회된 내용</h4>
+                        <p className="data-search-description">
+                          <Highlight
+                            text={
+                              detail.description || "표시할 설명이 없습니다."
+                            }
+                            terms={terms}
+                          />
+                        </p>
+                      </section>
+                      <p>{explanation(detail)}</p>
+                      <p className="muted">
+                        본문은 일부만 표시될 수 있습니다. 원본 기록에서 전체
+                        내용과 정확한 위치를 확인하세요.
+                      </p>
+                      <Link
+                        className="primary search-source-link"
+                        to={detail.href}
+                      >
+                        원본 기록 열기
+                      </Link>
+                    </>
+                  ) : (
+                    <p className="muted">
+                      왼쪽 목록에서 ‘내용·연결 근거 확인’을 선택하세요.
+                    </p>
+                  )}
+                </aside>
+              )}
             </div>
             {!data.items.length && (
               <div className="precheck-empty">
@@ -381,42 +509,17 @@ export function SearchView({
                     </button>
                   )}
                 </div>
-                <Link to="/data/integration?view=kinds">검수·처리함 열기</Link>
+                <Link
+                  to={`/data/integration?view=kinds${state.query.project_id ? `&project_id=${state.query.project_id}` : ""}${state.query.include_synthetic ? "&include_synthetic=true" : ""}`}
+                >
+                  검수·처리함 열기
+                </Link>
               </div>
             )}
             <Pager page={data} state={state} />
           </>
         )}
       </section>
-      {detail && (
-        <ProductionDialog
-          title={`${kindLabels[detail.kind]} · 조회 상세`}
-          close={() => setSelected(null)}
-        >
-          <h3>{detail.label}</h3>
-          <p>
-            {detail.project_code} · 기준일 {detail.day}
-            {detail.is_synthetic ? " · 가상" : ""}
-          </p>
-          <section className="panel">
-            <h3>조회된 내용</h3>
-            <p className="data-search-description">
-              <Highlight
-                text={detail.description || "표시할 설명이 없습니다."}
-                terms={terms}
-              />
-            </p>
-          </section>
-          <p>{explanation(detail)}</p>
-          <p className="muted">
-            이 화면은 원자료의 요약입니다. 문서 본문은 일부만 표시될 수 있으므로
-            전체 내용은 원본에서 확인하세요.
-          </p>
-          <Link className="primary" to={detail.href}>
-            원본 기록 열기
-          </Link>
-        </ProductionDialog>
-      )}
     </div>
   );
 }
