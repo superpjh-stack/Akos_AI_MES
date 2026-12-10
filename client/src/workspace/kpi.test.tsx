@@ -488,7 +488,8 @@ it("shows quality sample sizes and drills into a failure without losing the anal
   const link = screen
     .getByRole("link", { name: "현재 최종 시험·재시험 확인" })
     .getAttribute("href")!;
-  expect(link).toContain("item_code=FAT-A");
+  expect(link).toContain("item=FAT-A");
+  expect(link).not.toContain("item_code=");
   expect(link).toContain("include_synthetic=true");
   expect(link).not.toContain("start=");
 });

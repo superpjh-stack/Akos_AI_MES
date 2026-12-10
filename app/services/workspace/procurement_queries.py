@@ -104,6 +104,9 @@ def order_rows(db, f, risks=False, *, collect_sources=False):
     result = snapshot_page(db, rows, f, ('risk_priority', 'needed_on', 'id') if risks else ('needed_on', 'id'),
                            extras, ascending=('needed_on',) if risks else ())
     if risks:
+        # Keep ordering metadata internal; both screens expose the same order record.
+        for item in result['items']:
+            item.pop('risk_priority', None)
         result.update(as_of=day, suppliers=result['suppliers'] or [])
     return result
 

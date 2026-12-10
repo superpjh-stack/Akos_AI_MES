@@ -14,6 +14,7 @@ import { LoadState, localDateTime, useProcessData } from "../process/shared";
 import { ReferenceInput } from "../process/reference";
 import { ProductionDialog } from "./production-detail";
 import type { Quality } from "./types";
+import { filterParams } from "../../workspace/api";
 
 type Task = Quality["rows"]["items"][number] & {
   project_name: string;
@@ -170,7 +171,16 @@ export function QualityWorkbench({
                   있습니다.
                 </p>
               </div>
-              <Link to="/fat/failures">실패 원인 분석</Link>
+              <div>
+                <Link to={`/fat/failures?${filterParams({
+                  project_id: state.query.project_id,
+                  start: state.query.start,
+                  end: state.query.end,
+                  include_synthetic: state.query.include_synthetic,
+                  item: params.get("item_code"),
+                })}`}>실패 원인 분석</Link>
+                <small className="muted"> · 같은 기간의 개별 시험일 기준으로 분석</small>
+              </div>
             </div>
             <div className="production-tabs" aria-label="검사 결과 보기">
               {[

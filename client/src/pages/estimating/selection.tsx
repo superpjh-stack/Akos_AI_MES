@@ -80,6 +80,8 @@ export function QuotePicker({
   if (q) query.set("q", q);
   if (status) query.set("status", status);
   if (synthetic) query.set("include_synthetic", "true");
+  const projectId = positive(params.get("project_id"));
+  if (projectId) query.set("project_id", String(projectId));
   const quotes = useData<Page>(`/quotes?${query}`);
   return (
     <Panel title={title}>

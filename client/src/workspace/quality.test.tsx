@@ -205,3 +205,14 @@ it("pages the queue without dropping project and synthetic scope", async () => {
     ).toBe(true),
   );
 });
+
+it("preserves project, dates and test item when opening failure analysis", async () => {
+  setup(false);
+  fireEvent.change(await screen.findByLabelText("시작일"), { target: { value: "2026-01-01" } });
+  fireEvent.change(screen.getByLabelText("종료일"), { target: { value: "2026-01-31" } });
+  fireEvent.change(screen.getByLabelText("시험 항목 코드"), { target: { value: "IO" } });
+  const link = await screen.findByRole("link", { name: "실패 원인 분석" });
+  const url = new URL(link.getAttribute("href")!, "http://test");
+  expect(url.pathname).toBe("/fat/failures");
+  expect(Object.fromEntries(url.searchParams)).toEqual({ project_id: "7", start: "2026-01-01", end: "2026-01-31", include_synthetic: "true", item: "IO" });
+});

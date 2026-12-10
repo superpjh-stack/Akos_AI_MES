@@ -1,3 +1,4 @@
+import { RelatedWork } from "./components/related-work";
 import { MenuFinder } from "./components/menu-finder";
 import { DataWorkspace } from "./pages/data";
 import {
@@ -602,6 +603,7 @@ export default function App() {
                 }
               />
             </Routes>
+            {!/^\/(projects|quotes)\/\d+$/.test(path) && <RelatedWork role={user.role} />}
           </WorkspacePageSize.Provider>
         </main>
         <footer className="workspace-footer">

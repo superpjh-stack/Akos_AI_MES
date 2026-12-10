@@ -16,7 +16,7 @@ def test_spa_deep_links_and_api_boundary(client):
             assert response.headers['cache-control'] == 'no-store'
         assert web.get('/api/platform/overview').status_code == 401
         assert web.get('/api/auth/me').status_code == 401
-        assert web.get('/api/status').json()['service'] == 'ACOS'
+        assert web.get('/api/status').json()['service'] == 'AKOS'
         assert web.get('/api/not-a-route').status_code == 404
         assert web.get('/assets/missing.js').status_code == 404
         assert web.get('/projects', headers={'host': 'evil.test'}).status_code == 400

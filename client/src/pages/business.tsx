@@ -1,3 +1,4 @@
+import { RelatedWork } from "../components/related-work";
 import { TrainingReview } from "./data/training";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -272,6 +273,7 @@ export function QuoteDetail({ user }: { user: Row }) {
           />
         </Panel>
       )}
+      <RelatedWork role={user.role} scope={{ project_id: d.project_id, quote_id: d.id, include_synthetic: !!d.is_synthetic }} />
       {confirm && (
         <Modal title="견적 확정" onClose={() => setConfirm(false)}>
           <div className="padded">

@@ -196,7 +196,7 @@ export function SearchView({
         </div>
         <Link
           className="secondary search-source-link"
-          to={`/data/integration${state.query.project_id ? `?project_id=${state.query.project_id}${state.query.include_synthetic ? "&include_synthetic=true" : ""}` : ""}`}
+          to={`/data/integration?${new URLSearchParams({ ...(state.query.project_id ? { project_id: String(state.query.project_id) } : {}), ...(state.query.include_synthetic ? { include_synthetic: "true" } : {}) })}`}
         >
           자료 등록·검수
         </Link>

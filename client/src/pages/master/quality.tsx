@@ -113,9 +113,11 @@ export function QualityStandards({ admin }: { admin: boolean }) {
               <button className="subtle" onClick={() => setParams({})}>
                 필터 초기화
               </button>
-              <Link to="/system/logs?kind=security&action=master.">
-                기준정보 변경 이력
-              </Link>
+              {admin && (
+                <Link to="/system/logs?kind=security&action=master.">
+                  기준정보 변경 이력
+                </Link>
+              )}
             </div>
           </section>
         </div>

@@ -27,6 +27,7 @@ const newDraft = () => ({
 export function QuoteAutomation({ user }: { user: Row }) {
   const { params } = useEstimatingQuery();
   const id = positive(params.get("quote_id"));
+  const projectId = positive(params.get("project_id"));
   return (
     <div className="production-workbench automation-workbench">
       <Head
@@ -35,11 +36,26 @@ export function QuoteAutomation({ user }: { user: Row }) {
       />
       {id ? (
         <LoadedAutomation key={id} id={id} user={user} />
+      ) : projectId ? (
+        <ProjectAutomation key={projectId} id={projectId} user={user} />
       ) : (
         <Automation key="new" user={user} />
       )}
     </div>
   );
+}
+
+function ProjectAutomation({ id, user }: { id: number; user: Row }) {
+  const project = useData<Row>(`/projects/${id}`);
+  if (project.busy) return <Loading />;
+  if (!project.data) return (
+    <>
+      <ErrorBox message={project.error} />
+      <button className="secondary" onClick={project.reload}>프로젝트 다시 불러오기</button>
+    </>
+  );
+  return <Automation initial={{ ...newDraft(), project_id: id, project: project.data,
+    is_synthetic: project.data.is_synthetic }} user={user} />;
 }
 
 function LoadedAutomation({ id, user }: { id: number; user: Row }) {

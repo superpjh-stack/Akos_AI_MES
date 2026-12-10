@@ -1,3 +1,4 @@
+import { RelatedWork } from "../components/related-work";
 import { DocumentLibrary } from "./documents";
 import { useState } from "react";
 import {
@@ -600,6 +601,7 @@ export function ProjectDetail({ user }: { user: Row }) {
           />
         </Panel>
       )}
+      <RelatedWork role={user.role} scope={{ project_id: p.id, include_synthetic: !!p.is_synthetic }} />
       {modal && (
         <Modal
           title={

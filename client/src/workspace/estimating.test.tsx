@@ -579,3 +579,25 @@ it("keeps manual entry usable when no AI suggestion exists and blocks calculatio
       .disabled,
   ).toBe(false);
 });
+
+it("starts an unsaved quote in the linked existing project and preserves its identity on save", async () => {
+  replies["GET /api/projects/9"] = { ...project, id: 9, is_synthetic: true };
+  replies["GET /api/codes"] = { industry: ["자동차"], equipment_type: ["기타"] };
+  replies["POST /api/quotes/calculate"] = totals;
+  replies["POST /api/quotes"] = { ...quote, is_synthetic: true };
+  render(<MemoryRouter initialEntries={["/estimating/automation?project_id=9&include_synthetic=true"]}>
+    <QuoteAutomation user={user} />
+  </MemoryRouter>);
+  expect(await screen.findByLabelText("프로젝트명")).toHaveProperty("value", project.name);
+  expect(calls.some((call) => call.method === "POST")).toBe(false);
+  await userEvent.click(screen.getByRole("button", { name: "품목 입력" }));
+  await userEvent.click(screen.getByRole("button", { name: "품목 추가" }));
+  await userEvent.click(screen.getByRole("button", { name: "내역 추가" }));
+  await userEvent.type(screen.getByLabelText(/내역 1 품명/), "모터");
+  await userEvent.click(screen.getByRole("button", { name: "자동 산출" }));
+  await screen.findByText("견적 합계 110원");
+  await userEvent.click(screen.getByRole("button", { name: "산출 검토" }));
+  await userEvent.click(screen.getByRole("button", { name: "저장" }));
+  await screen.findByRole("link", { name: "저장된 견적 #77" });
+  expect(calls.find((call) => call.method === "POST" && call.path === "/api/quotes")?.body.project_id).toBe(9);
+});

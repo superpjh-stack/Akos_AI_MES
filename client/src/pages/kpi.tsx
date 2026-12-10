@@ -422,7 +422,7 @@ export function KpiReport({ domain }: { domain: Domain }) {
                     filterParams({
                       project_id: filters.project_id,
                       include_synthetic: filters.include_synthetic,
-                      item_code: params.get("item_code"),
+                      item: params.get("item_code"),
                       latest_only: true,
                     })
                   }
