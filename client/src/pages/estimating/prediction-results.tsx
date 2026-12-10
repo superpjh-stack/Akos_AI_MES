@@ -43,24 +43,21 @@ export function PredictionResults({
         <article className="production-summary-card">
           <span>예상 원가</span>
           <strong>{money(cost.pred)}</strong>
-          <small>
-            양식 원가 대비 {difference(cost.pred, run.formula?.cost, money)}
-          </small>
+          <small>{relativeResult(cost.pred, run.formula?.cost, "cost")}</small>
         </article>
         <article className="production-summary-card">
           <span>예상 소요일</span>
           <strong>{measured(days.pred, "일")}</strong>
-          <small>
-            요청 대비{" "}
-            {difference(days.pred, days.requested, (n) => measured(n, "일"))}
-          </small>
+          <small>{relativeResult(days.pred, days.requested, "days")}</small>
         </article>
         <article className="production-summary-card">
           <span>예상 마진</span>
           <strong>{percent(margin.expected)}</strong>
           <small>
-            목표 {percent(margin.target)} · 보수적 예상{" "}
-            {percent(margin.conservative)}
+            {relativeResult(margin.expected, margin.target, "margin")}
+            <span className="prediction-conservative">
+              보수적 예상 {percent(margin.conservative)}
+            </span>
           </small>
         </article>
         <article
@@ -75,8 +72,8 @@ export function PredictionResults({
           </small>
         </article>
       </div>
-      <section className="panel">
-        <h2>예측 범위와 기준값</h2>
+      <section className="panel prediction-range-panel">
+        <h2>예상값이 달라질 수 있는 범위</h2>
         <div className="prediction-ranges">
           <Range
             title="원가 예측 범위"
@@ -98,14 +95,18 @@ export function PredictionResults({
           납품일이 아닙니다.
         </p>
       </section>
-      <section className="panel">
+      <section className="panel prediction-review-panel">
         <h2>확인할 사항과 다음 업무</h2>
+        <p className="production-muted">
+          주의·위험으로 표시된 항목의 사유를 확인하고 연결된 업무에서
+          검토하세요.
+        </p>
         <div className="prediction-actions">
           {[
             {
               key: "gap",
               title: "양식 원가와의 차이",
-              href: `/quotes/${quoteId}`,
+              href: `/quotes/${quoteId}${synthetic ? "?include_synthetic=true" : ""}`,
               action: "견적 내역 검토",
             },
             {
@@ -119,11 +120,14 @@ export function PredictionResults({
               title: "목표 마진 확보",
               href: projectId
                 ? `/estimating/profitability?project_id=${projectId}${suffix}`
-                : `/quotes/${quoteId}`,
+                : `/quotes/${quoteId}${synthetic ? "?include_synthetic=true" : ""}`,
               action: projectId ? "수익성 분석" : "견적금액 확인",
             },
           ].map((item) => (
-            <article key={item.key}>
+            <article
+              key={item.key}
+              data-risk={risk[item.key] || "판단 자료 부족"}
+            >
               <div className="panel-title">
                 <h3>{item.title}</h3>
                 <span>{risk[item.key] || "판단 자료 부족"}</span>
@@ -137,8 +141,12 @@ export function PredictionResults({
           ))}
         </div>
       </section>
-      <section className="panel">
-        <h2>예측에 영향을 준 요인</h2>
+      <details className="panel prediction-details prediction-factor-details">
+        <summary>예측에 영향을 준 요인</summary>
+        <p className="production-muted">
+          원가와 소요일에 영향을 준 입력값입니다. 원가는 비율, 소요일은 일
+          단위로 표시합니다.
+        </p>
         <Table
           rows={[
             ...(run.factors?.cost || []).map((r: Row) => ({
@@ -168,7 +176,7 @@ export function PredictionResults({
             ],
           ]}
         />
-      </section>
+      </details>
     </>
   );
 }
@@ -303,4 +311,24 @@ export function RunComparison({
       </table>
     </div>
   );
+}
+
+export function relativeResult(
+  value: unknown,
+  baseline: unknown,
+  kind: "cost" | "days" | "margin",
+) {
+  if (!valid(value) || !valid(baseline)) return "기준 대비 비교 자료 부족";
+  const delta = value - baseline;
+  if (delta === 0)
+    return kind === "cost"
+      ? "양식 원가와 같음"
+      : kind === "days"
+        ? "요청 소요일과 같음"
+        : "목표 마진과 같음";
+  if (kind === "cost")
+    return `양식 원가보다 ${money(Math.abs(delta))} ${delta > 0 ? "높음" : "낮음"}`;
+  if (kind === "days")
+    return `요청보다 ${measured(Math.abs(delta), "일")} ${delta > 0 ? "더 필요" : "여유"}`;
+  return `목표보다 ${(Math.abs(delta) * 100).toFixed(1)}%p ${delta > 0 ? "높음" : "낮음"}`;
 }

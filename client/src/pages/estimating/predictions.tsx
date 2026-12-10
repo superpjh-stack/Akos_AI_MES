@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { can, money, request, type Row } from "../../api";
 import {
@@ -24,11 +24,20 @@ export function PredictionWorkspace({ user }: { user: Row }) {
           <p>예상 원가·소요일·마진을 확인하고 제안할 견적을 검토하세요.</p>
         </div>
       </header>
+      <ol className="similar-steps" aria-label="예측 진행 순서">
+        <li>1. 저장된 견적 선택</li>
+        <li>2. 준비 상태 확인 후 실행</li>
+        <li>3. 원가·소요일·마진 검토</li>
+      </ol>
       {id ? (
         <PredictionEvidence key={id} id={id} user={user} />
       ) : (
         <>
-          <QuotePicker title="예측할 견적" showSyntheticToggle={false} />
+          <QuotePicker
+            title="예측할 견적"
+            showSyntheticToggle={false}
+            layout="cards"
+          />
           <section className="production-onboarding">
             <div>
               <h2>예측할 견적을 선택하세요</h2>
@@ -36,7 +45,11 @@ export function PredictionWorkspace({ user }: { user: Row }) {
                 품목과 내역을 저장한 견적을 선택하면 실행 준비 상태를 확인할 수
                 있습니다.
               </p>
-              <Link to="/estimating/automation">견적 작성</Link>
+              <Link
+                to={`/estimating/automation${params.get("include_synthetic") === "true" ? "?include_synthetic=true" : ""}`}
+              >
+                견적 작성
+              </Link>
             </div>
             <button className="primary" disabled>
               AI 예측 실행
@@ -57,6 +70,8 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
   const [choosing, setChoosing] = useState(false),
     [running, setRunning] = useState(false),
     [failure, setFailure] = useState("");
+  const resultHeading = useRef<HTMLHeadingElement>(null);
+  const [completedRun, setCompletedRun] = useState<number | null>(null);
   const [compare, setCompare] = useState<number | null>(null);
   const runs = history.data?.items || [];
   const selected = positive(params.get("run"));
@@ -64,6 +79,21 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
   const other = runs.find(
     (row) => row.id === compare && row.id !== current?.id,
   );
+  useEffect(() => {
+    if (
+      completedRun &&
+      current?.id === completedRun &&
+      !history.busy &&
+      resultHeading.current
+    ) {
+      resultHeading.current.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+      resultHeading.current.focus({ preventScroll: true });
+      setCompletedRun(null);
+    }
+  }, [completedRun, current?.id, history.busy]);
   const hasLines = quote.data?.items?.some((item: Row) => item.lines?.length);
   const allowed = can(user, "quotes");
   const ready =
@@ -77,15 +107,17 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
   const preparation =
     quote.busy || active.busy
       ? "견적과 실행 준비 상태를 확인하고 있습니다."
-      : !allowed
-        ? "현재 계정에는 예측 실행 권한이 없습니다."
-        : !hasLines
-          ? "품목과 견적 내역을 작성한 뒤 저장하세요."
-          : active.error
-            ? "운영 모델 정보를 불러오지 못했습니다. 다시 조회하세요."
-            : !active.data
-              ? "활성 모델이 없습니다. 모델 관리 담당자에게 운영 모델 등록을 요청하세요."
-              : "저장된 견적 입력값으로 예측합니다. 실행 결과는 이력에 저장됩니다.";
+      : quote.error
+        ? "기준 견적을 불러오지 못했습니다. 다시 불러오기를 눌러주세요."
+        : !allowed
+          ? "현재 계정에는 예측 실행 권한이 없습니다."
+          : !hasLines
+            ? "품목과 견적 내역을 작성한 뒤 저장하세요."
+            : active.error
+              ? "운영 모델 정보를 불러오지 못했습니다. 다시 조회하세요."
+              : !active.data
+                ? "활성 모델이 없습니다. 모델 관리 담당자에게 운영 모델 등록을 요청하세요."
+                : "저장된 견적 입력값으로 예측합니다. 실행 결과는 이력에 저장됩니다.";
   function reload() {
     quote.reload();
     active.reload();
@@ -97,6 +129,7 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
     setFailure("");
     try {
       const run = await request<Row>(`/quotes/${id}/predict`, "POST");
+      setCompletedRun(run.id);
       update({ run: run.id });
       setCompare(null);
       quote.reload();
@@ -132,7 +165,11 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
             {quote.data?.is_synthetic && <Badge value="가상 데이터" />}
           </div>
           <div className="actions">
-            <Link to={`/quotes/${id}`}>견적 수정</Link>
+            <Link
+              to={`/quotes/${id}${quote.data?.is_synthetic ? "?include_synthetic=true" : ""}`}
+            >
+              {allowed ? "견적 수정" : "견적 내역 보기"}
+            </Link>
             <button
               className="secondary"
               disabled={running}
@@ -140,13 +177,6 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
               onClick={() => setChoosing(!choosing)}
             >
               다른 견적 선택
-            </button>
-            <button
-              className="primary"
-              disabled={running || !ready}
-              onClick={predict}
-            >
-              {running ? "예측 중…" : "AI 예측 실행"}
             </button>
           </div>
         </div>
@@ -176,11 +206,65 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
             </dd>
           </div>
         </dl>
-        <p className="production-muted" role={running ? "status" : undefined}>
-          {running
-            ? "예측 결과를 계산하고 있습니다. 완료 후 결과를 표시합니다."
-            : preparation}
-        </p>
+        <section className="prediction-readiness" aria-label="예측 실행 준비">
+          <div className="prediction-readiness-top">
+            <div>
+              <h3>
+                {running
+                  ? "예측 결과를 계산하고 있습니다"
+                  : ready
+                    ? "예측할 준비가 되었습니다"
+                    : "실행 전 확인이 필요합니다"}
+              </h3>
+              <p
+                id="prediction-preparation"
+                role={running ? "status" : undefined}
+              >
+                {running
+                  ? "완료되면 아래 결과로 이동합니다. 실행 결과는 이력에 저장됩니다."
+                  : preparation}
+              </p>
+            </div>
+            <button
+              className="primary"
+              aria-describedby="prediction-preparation"
+              disabled={running || !ready}
+              onClick={predict}
+            >
+              {running ? "예측 중…" : "AI 예측 실행"}
+            </button>
+          </div>
+          <ul className="prediction-checklist">
+            <li data-ready={!!hasLines && !quote.error}>
+              <strong>견적 내역</strong>
+              <span>
+                {quote.busy
+                  ? "확인 중"
+                  : quote.error
+                    ? "조회 실패"
+                    : hasLines
+                      ? "저장된 내역 있음"
+                      : "품목·내역 저장 필요"}
+              </span>
+            </li>
+            <li data-ready={!!active.data && !active.error}>
+              <strong>운영 모델</strong>
+              <span>
+                {active.busy
+                  ? "확인 중"
+                  : active.error
+                    ? "조회 실패"
+                    : active.data
+                      ? `v${active.data.version} · ${modelStage(active.data.data_stage)}`
+                      : "활성 모델 없음"}
+              </span>
+            </li>
+            <li data-ready={allowed}>
+              <strong>실행 권한</strong>
+              <span>{allowed ? "실행 가능" : "조회만 가능"}</span>
+            </li>
+          </ul>
+        </section>
         {quote.data?.prediction_stale && (
           <p className="production-notice">
             최근 예측은 현재 저장된 견적과 입력이 다르거나 대조가 필요합니다.
@@ -201,6 +285,7 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
       {choosing && (
         <QuotePicker
           title="다른 기준 견적 선택"
+          layout="cards"
           showSyntheticToggle={false}
           disabled={running}
           onSelect={(quoteId) => update({ quote_id: quoteId, run: null })}
@@ -210,6 +295,17 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
         <Loading />
       ) : current ? (
         <>
+          {running && (
+            <p className="production-notice">
+              새 예측을 계산 중입니다. 아래는 이전에 저장된 실행 결과입니다.
+            </p>
+          )}
+          <div className="prediction-result-heading">
+            <h2 ref={resultHeading} tabIndex={-1}>
+              예측 결과
+            </h2>
+            <p>예상값과 확인할 사항을 검토한 뒤 견적·납기 조건을 결정하세요.</p>
+          </div>
           <div className="prediction-run-label">
             <strong>
               {current.id === runs[0]?.id ? "최근 실행" : "이전 실행"} #
@@ -255,9 +351,14 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
       <details className="panel prediction-details">
         <summary>이전 실행 선택·비교 ({runs.length}건)</summary>
         <p>
-          두 실행의 입력값이나 모델 버전이 다르면 결과 차이에 함께 영향을 줄 수
-          있습니다.
+          현재 표시한 결과와 이전 결과를 나란히 비교합니다. 입력값이나 모델
+          버전이 다르면 결과 차이에 함께 영향을 줄 수 있습니다.
         </p>
+        {runs.length < 2 && (
+          <p className="production-muted">
+            예측을 두 번 이상 실행하면 이전 결과와의 차이를 비교할 수 있습니다.
+          </p>
+        )}
         <div className="form-grid">
           <label className="field">
             <span>화면에 표시할 실행</span>
@@ -282,6 +383,7 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
           <label className="field">
             <span>비교할 이전 실행</span>
             <select
+              disabled={runs.length < 2}
               value={other?.id || ""}
               onChange={(e) => setCompare(positive(e.target.value))}
             >

@@ -14,6 +14,7 @@ import {
   SimilarProjects,
 } from "../pages/estimating";
 import { difference } from "../pages/estimating/similar";
+import { relativeResult } from "../pages/estimating/prediction-results";
 import { setToken } from "../api";
 
 const user = { role: "manager", username: "manager" };
@@ -440,6 +441,17 @@ it("executes after readiness, recovers from failure and displays the saved run f
   };
   await userEvent.click(screen.getByRole("button", { name: "AI 예측 실행" }));
   await screen.findByText("최근 실행 #3");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: "예측 결과" }),
+    ),
+  );
+  expect(screen.getByText("요청보다 2일 더 필요")).toBeTruthy();
+  expect(screen.getByText("목표보다 10.0%p 높음")).toBeTruthy();
+  const factorToggle = screen.getByText("예측에 영향을 준 요인");
+  expect(factorToggle.closest("details")?.open).toBe(false);
+  await userEvent.click(factorToggle);
+  expect(factorToggle.closest("details")?.open).toBe(true);
   expect(screen.queryByText("일시적인 예측 오류")).toBeNull();
   expect(screen.getByText("120원")).toBeTruthy();
   expect(
@@ -638,4 +650,36 @@ it("compares like-for-like quote values and preserves missing versus zero", () =
   expect(difference(0, 0, "일")).toBe("기준 견적과 같음");
   expect(difference(null, 30, "일")).toBe("기준 대비 비교 자료 없음");
   expect(difference(10, undefined, "원")).toBe("기준 대비 비교 자료 없음");
+});
+
+it("explains prediction gaps without treating zero or missing data as a risk verdict", () => {
+  expect(relativeResult(0, 100, "cost")).toBe("양식 원가보다 100원 낮음");
+  expect(relativeResult(12, 10, "days")).toBe("요청보다 2일 더 필요");
+  expect(relativeResult(8, 10, "days")).toBe("요청보다 2일 여유");
+  expect(relativeResult(0.2, 0.3, "margin")).toBe("목표보다 10.0%p 낮음");
+  expect(relativeResult(0, 0, "margin")).toBe("목표 마진과 같음");
+  expect(relativeResult(null, 10, "days")).toBe("기준 대비 비교 자료 부족");
+});
+
+it("shows readiness blockers and prevents a read-only user from executing", async () => {
+  replies["GET /api/models/active"] = { version: 3, data_stage: "real" };
+  replies["GET /api/quotes/77/predictions"] = {
+    items: [predictionRun(3)],
+    saved_inputs: [],
+  };
+  render(
+    <MemoryRouter initialEntries={["/estimating/predictions?quote_id=77"]}>
+      <PredictionWorkspace user={{ role: "viewer", username: "viewer" }} />
+    </MemoryRouter>,
+  );
+  await screen.findByText("조회만 가능");
+  expect(
+    screen.getByText("현재 계정에는 예측 실행 권한이 없습니다."),
+  ).toBeTruthy();
+  expect(
+    (screen.getByRole("button", { name: "AI 예측 실행" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  await userEvent.click(screen.getByRole("button", { name: "AI 예측 실행" }));
+  expect(calls.filter((c) => c.method === "POST")).toEqual([]);
 });
