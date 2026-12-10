@@ -53,6 +53,7 @@ def model_info(mv: ModelVersion) -> dict:
     return {
         "version": mv.version, "data_stage": mv.data_stage, "eval_data": eval_data, "n_real": mv.n_real,
         "n_synthetic": mv.n_synthetic, "trained_at": mv.trained_at.isoformat() if mv.trained_at else None,
+        "weights": mv.weights or {},
     }
 
 

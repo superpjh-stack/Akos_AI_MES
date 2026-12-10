@@ -1,3 +1,4 @@
+import { ModelMethod } from "./model-method";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { can, money, request, type Row } from "../../api";
@@ -265,6 +266,7 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
             </li>
           </ul>
         </section>
+        <ModelMethod model={active.data} title="다음 예측에 사용할 모델" />
         {quote.data?.prediction_stale && (
           <p className="production-notice">
             최근 예측은 현재 저장된 견적과 입력이 다르거나 대조가 필요합니다.
@@ -317,6 +319,7 @@ function PredictionEvidence({ id, user }: { id: number; user: Row }) {
             </span>
             <span>아래 결과는 이 실행 당시 입력 기준입니다.</span>
           </div>
+          <ModelMethod model={current.model} title="이 결과에 사용된 모델" />
           <PredictionResults
             run={current}
             quoteId={id}
