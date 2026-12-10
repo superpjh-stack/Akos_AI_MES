@@ -13,6 +13,7 @@ import {
   QuoteAutomation,
   SimilarProjects,
 } from "../pages/estimating";
+import { difference } from "../pages/estimating/similar";
 import { setToken } from "../api";
 
 const user = { role: "manager", username: "manager" };
@@ -96,6 +97,7 @@ beforeEach(() => {
       };
     }),
   );
+  HTMLElement.prototype.scrollIntoView = vi.fn();
   HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute("open", "");
   };
@@ -153,6 +155,8 @@ it("loads feature comparisons again when the saved baseline changes and searches
   );
   await screen.findByRole("link", { name: /후보 A/ });
   expect(screen.getByText("0원")).toBeTruthy();
+  expect(screen.queryByLabelText("견적 검색")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "견적 변경" }));
   await userEvent.click(
     within(screen.getByRole("navigation", { name: "결과 페이지" })).getByRole(
       "button",
@@ -303,6 +307,13 @@ it("compares at most three candidates, shows evidence and preserves the baseline
     name: "기준 견적과 선택 후보 비교",
   });
   expect(within(matrix).getAllByRole("columnheader")).toHaveLength(5);
+  await userEvent.click(
+    screen.getByRole("button", { name: "선택한 3개 비교하기" }),
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "3. 기준 견적과 나란히 비교" }),
+  );
+  expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
   expect(within(matrix).getByText("0원")).toBeTruthy();
   expect(within(matrix).queryByText("사례 4")).toBeNull();
   await userEvent.click(
@@ -332,7 +343,10 @@ it("compares at most three candidates, shows evidence and preserves the baseline
       .getByRole("link", { name: "기준 견적으로 원가·납기 예측" })
       .getAttribute("href"),
   ).toBe("/estimating/predictions?quote_id=77");
-  await userEvent.click(screen.getByRole("button", { name: "견적 #102 선택" }));
+  await userEvent.click(screen.getByRole("button", { name: "견적 변경" }));
+  await userEvent.click(
+    await screen.findByRole("button", { name: "견적 #102 선택" }),
+  );
   await screen.findByText("비교할 과거 사례가 없습니다");
   expect(
     screen.queryByRole("table", { name: "기준 견적과 선택 후보 비교" }),
@@ -582,13 +596,25 @@ it("keeps manual entry usable when no AI suggestion exists and blocks calculatio
 
 it("starts an unsaved quote in the linked existing project and preserves its identity on save", async () => {
   replies["GET /api/projects/9"] = { ...project, id: 9, is_synthetic: true };
-  replies["GET /api/codes"] = { industry: ["자동차"], equipment_type: ["기타"] };
+  replies["GET /api/codes"] = {
+    industry: ["자동차"],
+    equipment_type: ["기타"],
+  };
   replies["POST /api/quotes/calculate"] = totals;
   replies["POST /api/quotes"] = { ...quote, is_synthetic: true };
-  render(<MemoryRouter initialEntries={["/estimating/automation?project_id=9&include_synthetic=true"]}>
-    <QuoteAutomation user={user} />
-  </MemoryRouter>);
-  expect(await screen.findByLabelText("프로젝트명")).toHaveProperty("value", project.name);
+  render(
+    <MemoryRouter
+      initialEntries={[
+        "/estimating/automation?project_id=9&include_synthetic=true",
+      ]}
+    >
+      <QuoteAutomation user={user} />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByLabelText("프로젝트명")).toHaveProperty(
+    "value",
+    project.name,
+  );
   expect(calls.some((call) => call.method === "POST")).toBe(false);
   await userEvent.click(screen.getByRole("button", { name: "품목 입력" }));
   await userEvent.click(screen.getByRole("button", { name: "품목 추가" }));
@@ -599,5 +625,17 @@ it("starts an unsaved quote in the linked existing project and preserves its ide
   await userEvent.click(screen.getByRole("button", { name: "산출 검토" }));
   await userEvent.click(screen.getByRole("button", { name: "저장" }));
   await screen.findByRole("link", { name: "저장된 견적 #77" });
-  expect(calls.find((call) => call.method === "POST" && call.path === "/api/quotes")?.body.project_id).toBe(9);
+  expect(
+    calls.find((call) => call.method === "POST" && call.path === "/api/quotes")
+      ?.body.project_id,
+  ).toBe(9);
+});
+
+it("compares like-for-like quote values and preserves missing versus zero", () => {
+  expect(difference(1200000, 1000000, "원")).toBe("기준보다 200,000원 높음");
+  expect(difference(0, 1000000, "원")).toBe("기준보다 1,000,000원 낮음");
+  expect(difference(20, 30, "일")).toBe("기준보다 10일 짧음");
+  expect(difference(0, 0, "일")).toBe("기준 견적과 같음");
+  expect(difference(null, 30, "일")).toBe("기준 대비 비교 자료 없음");
+  expect(difference(10, undefined, "원")).toBe("기준 대비 비교 자료 없음");
 });

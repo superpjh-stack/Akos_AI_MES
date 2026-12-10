@@ -52,7 +52,11 @@ export function CandidateMatrix({ basis, rows }: { basis: Row; rows: Row[] }) {
               <th scope="col" key={row.project_id}>
                 {row.name}
                 <br />
-                <Link to={`/quotes/${row.quote_id}`}>근거 견적</Link>
+                <Link
+                  to={`/quotes/${row.quote_id}${row.is_synthetic ? "?include_synthetic=true" : ""}`}
+                >
+                  근거 견적
+                </Link>
               </th>
             ))}
           </tr>

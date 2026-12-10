@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import { money, type Row } from "../../api";
@@ -9,7 +9,8 @@ import { positive, QuotePicker, useEstimatingQuery } from "./selection";
 import { CandidateMatrix, FeatureComparison } from "./similar-comparison";
 
 export function SimilarProjects() {
-  const { params } = useEstimatingQuery();
+  const { params, update } = useEstimatingQuery();
+  const [changing, setChanging] = useState(false);
   const id = positive(params.get("quote_id"));
   const synthetic = params.get("include_synthetic") === "true";
   return (
@@ -26,7 +27,24 @@ export function SimilarProjects() {
         <li>2. 참고 후보 선택 · 최대 3개</li>
         <li>3. 차이 확인 후 예측으로 이동</li>
       </ol>
-      <QuotePicker title="1. 기준 견적 선택" showSyntheticToggle={false} />
+      {(!id || changing) && (
+        <section aria-label="기준 견적 검색">
+          <QuotePicker
+            title="1. 기준 견적 선택"
+            showSyntheticToggle={false}
+            layout="cards"
+            onSelect={(quoteId) => {
+              update({ quote_id: quoteId });
+              setChanging(false);
+            }}
+          />
+          {id && (
+            <button className="secondary" onClick={() => setChanging(false)}>
+              기존 견적으로 돌아가기
+            </button>
+          )}
+        </section>
+      )}
       {!id ? (
         <section className="production-onboarding">
           <div>
@@ -36,7 +54,10 @@ export function SimilarProjects() {
               찾습니다. 선택 후 기준 내용과 후보가 표시됩니다.
             </p>
           </div>
-          <Link className="secondary" to="/estimating/quotes">
+          <Link
+            className="secondary"
+            to={`/estimating/quotes${synthetic ? "?include_synthetic=true" : ""}`}
+          >
             견적 관리 열기
           </Link>
         </section>
@@ -45,6 +66,7 @@ export function SimilarProjects() {
           key={`${id}:${synthetic}`}
           id={id}
           synthetic={synthetic}
+          changeBasis={() => setChanging(true)}
         />
       )}
     </div>
@@ -53,14 +75,17 @@ export function SimilarProjects() {
 function SimilarCandidates({
   id,
   synthetic,
+  changeBasis,
 }: {
   id: number;
   synthetic: boolean;
+  changeBasis: () => void;
 }) {
   const basis = useData<Row>(`/quotes/${id}`);
   const candidates = useData<Row[]>(
     `/quotes/${id}/similar?include_synthetic=${synthetic}`,
   );
+  const comparisonHeading = useRef<HTMLHeadingElement>(null);
   const [chosen, setChosen] = useState<number[]>([]);
   const [detail, setDetail] = useState<Row | null>(null);
   const [notice, setNotice] = useState("");
@@ -99,16 +124,24 @@ function SimilarCandidates({
         <section className="panel similar-baseline">
           <div className="panel-title">
             <div>
-              <h2>비교 기준</h2>
-              <Link to={`/quotes/${id}`}>
+              <span className="similar-section-kicker">선택한 기준 견적</span>
+              <h2>이 견적과 비교합니다</h2>
+              <Link
+                to={`/quotes/${id}${synthetic ? "?include_synthetic=true" : ""}`}
+              >
                 {basis.data.project.project_code} · {basis.data.project.name} ·
                 v{basis.data.version}
               </Link>
               {basis.data.is_synthetic && <Badge value="가상 데이터" />}
             </div>
-            <button className="secondary" onClick={refresh}>
-              <RefreshCw size={16} /> 비교 새로고침
-            </button>
+            <div className="similar-baseline-actions">
+              <button className="primary" onClick={changeBasis}>
+                견적 변경
+              </button>
+              <button className="secondary" onClick={refresh}>
+                <RefreshCw size={16} /> 새로고침
+              </button>
+            </div>
           </div>
           <dl className="production-facts">
             <div>
@@ -142,17 +175,70 @@ function SimilarCandidates({
           </p>
         </section>
       )}
-      <section className="panel">
+      {!candidates.busy && rows.length > 0 && (
+        <aside className="similar-selection-bar" aria-label="비교할 프로젝트">
+          <div>
+            <strong>비교 선택 {selected.length} / 3</strong>
+            <small>최대 3개를 나란히 비교할 수 있습니다.</small>
+          </div>
+          <div className="similar-selected-chips">
+            {selected.length ? (
+              selected.map((row) => (
+                <button
+                  key={row.project_id}
+                  className="secondary"
+                  aria-label={`${row.name} 선택 목록에서 제거`}
+                  onClick={() => toggle(row)}
+                >
+                  {row.name}
+                  <span aria-hidden="true"> ×</span>
+                </button>
+              ))
+            ) : (
+              <span>아래 후보에서 ‘비교에 추가’를 누르세요.</span>
+            )}
+          </div>
+          <button
+            className="primary"
+            disabled={!selected.length || !basis.data}
+            onClick={() => {
+              comparisonHeading.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              });
+              comparisonHeading.current?.focus({ preventScroll: true });
+            }}
+          >
+            선택한 {selected.length}개 비교하기
+          </button>
+          {notice && (
+            <p role="status" className="similar-limit-notice">
+              {notice}
+            </p>
+          )}
+        </aside>
+      )}
+      <section className="panel similar-candidates">
         <div className="panel-title">
           <div>
             <h2>2. 참고할 후보 고르기</h2>
             <p className="production-muted">
-              유사도는 특징값의 가까운 정도입니다. 유사도 60% 이상인 실제 사례를
-              먼저 보여주고, 나머지는 유사도순으로 표시합니다.
+              장비 구성과 규모가 얼마나 가까운지 확인하고, 원가·납기를
+              비교하세요.
             </p>
           </div>
-          <span>{rows.length}개 후보</span>
+          <span className="similar-result-count">
+            {candidates.busy ? "후보 찾는 중…" : `${rows.length}개 후보`}
+          </span>
         </div>
+        <details className="similar-ranking-help">
+          <summary>유사도와 표시 순서는 어떻게 정해지나요?</summary>
+          <p>
+            유사도는 저장된 특징값의 가까운 정도이며 성공 확률이 아닙니다. 60%
+            이상인 실제 사례를 먼저, 나머지는 유사도순으로 표시합니다. 원가·납기
+            차이는 기준 견적과 후보 견적의 같은 항목을 비교합니다.
+          </p>
+        </details>
         {candidates.busy ? (
           <Loading />
         ) : !candidates.error && !rows.length ? (
@@ -162,7 +248,22 @@ function SimilarCandidates({
               다른 기준 견적을 선택하거나 과거 견적 자료를 확인하세요. 견적
               항목이 있는 다른 프로젝트가 비교 대상입니다.
             </p>
-            <Link to="/estimating/quotes">견적 자료 확인</Link>
+            <div className="similar-empty-actions">
+              <button className="primary" onClick={changeBasis}>
+                다른 기준 견적 선택
+              </button>
+              <Link
+                to={`/estimating/quotes${synthetic ? "?include_synthetic=true" : ""}`}
+              >
+                견적 자료 확인
+              </Link>
+            </div>
+            {!synthetic && (
+              <p>
+                화면 체험용 자료를 찾으시나요? 상단의 ‘샘플 데이터 포함’을
+                켜세요.
+              </p>
+            )}
           </div>
         ) : (
           <div className="similar-card-grid">
@@ -175,10 +276,19 @@ function SimilarCandidates({
                   <span className="similar-score">
                     유사도 {percent(row.similarity)}
                   </span>
-                  <Badge value={row.is_synthetic ? "가상" : "실제"} />
+                  <Badge value={row.is_synthetic ? "샘플" : "실제"} />
+                </div>
+                <div className="similar-score-track" aria-hidden="true">
+                  <span
+                    style={{
+                      width: `${Math.max(0, Math.min(100, Number(row.similarity || 0) * 100))}%`,
+                    }}
+                  />
                 </div>
                 <h3>
-                  <Link to={`/projects/${row.project_id}`}>
+                  <Link
+                    to={`/projects/${row.project_id}${row.is_synthetic ? "?include_synthetic=true" : ""}`}
+                  >
                     {row.project_code} · {row.name}
                   </Link>
                 </h3>
@@ -200,6 +310,13 @@ function SimilarCandidates({
                   <div>
                     <dt>양식 원가</dt>
                     <dd>{money(row.formula_cost)}</dd>
+                    <small className="similar-delta">
+                      {difference(
+                        row.formula_cost,
+                        basis.data?.totals?.formula_cost,
+                        "원",
+                      )}
+                    </small>
                   </div>
                   <div>
                     <dt>정산 원가</dt>
@@ -208,6 +325,13 @@ function SimilarCandidates({
                   <div>
                     <dt>견적 납기</dt>
                     <dd>{measured(row.quoted_days, "일")}</dd>
+                    <small className="similar-delta">
+                      {difference(
+                        row.quoted_days,
+                        basis.data?.delivery_days,
+                        "일",
+                      )}
+                    </small>
                   </div>
                   <div>
                     <dt>실제 소요일</dt>
@@ -236,10 +360,15 @@ function SimilarCandidates({
           </div>
         )}
       </section>
-      <section className="panel" aria-label="선택 후보 비교">
+      <section
+        className="panel similar-comparison-panel"
+        aria-label="선택 후보 비교"
+      >
         <div className="panel-title">
           <div>
-            <h2>3. 기준 견적과 나란히 비교</h2>
+            <h2 ref={comparisonHeading} tabIndex={-1}>
+              3. 기준 견적과 나란히 비교
+            </h2>
             <p>
               선택 {selected.length} / 3개 · 실제 데이터와 가상 사례를 구분해
               확인하세요.
@@ -257,11 +386,6 @@ function SimilarCandidates({
             </button>
           )}
         </div>
-        {notice && (
-          <p role="status" className="production-notice">
-            {notice}
-          </p>
-        )}
         {selected.length && basis.data ? (
           <CandidateMatrix basis={basis.data} rows={selected} />
         ) : (
@@ -297,13 +421,20 @@ function SimilarCandidates({
           </p>
           <FeatureComparison row={detail} />
           <div className="project-links">
-            <Link className="primary" to={`/quotes/${detail.quote_id}`}>
+            <Link
+              className="primary"
+              to={`/quotes/${detail.quote_id}${detail.is_synthetic ? "?include_synthetic=true" : ""}`}
+            >
               근거 견적 열기
             </Link>
-            <Link to={`/projects/${detail.project_id}`}>
+            <Link
+              to={`/projects/${detail.project_id}${detail.is_synthetic ? "?include_synthetic=true" : ""}`}
+            >
               프로젝트 이력 열기
             </Link>
-            <Link to={`/projects/${detail.project_id}?tab=documents`}>
+            <Link
+              to={`/projects/${detail.project_id}?tab=documents${detail.is_synthetic ? "&include_synthetic=true" : ""}`}
+            >
               관련 자료실
             </Link>
           </div>
@@ -311,4 +442,28 @@ function SimilarCandidates({
       )}
     </>
   );
+}
+
+export function difference(
+  candidate: unknown,
+  baseline: unknown,
+  unit: "원" | "일",
+) {
+  if (
+    candidate == null ||
+    baseline == null ||
+    candidate === "" ||
+    baseline === ""
+  )
+    return "기준 대비 비교 자료 없음";
+  const value = Number(candidate),
+    reference = Number(baseline);
+  if (!Number.isFinite(value) || !Number.isFinite(reference))
+    return "기준 대비 비교 자료 없음";
+  const delta = value - reference;
+  if (delta === 0) return "기준 견적과 같음";
+  const amount = Math.abs(delta).toLocaleString("ko-KR", {
+    maximumFractionDigits: 2,
+  });
+  return `기준보다 ${amount}${unit} ${unit === "원" ? (delta > 0 ? "높음" : "낮음") : delta > 0 ? "김" : "짧음"}`;
 }

@@ -64,12 +64,14 @@ export function QuotePicker({
   onSelect,
   disabled,
   showSyntheticToggle = true,
+  layout = "table",
 }: {
   title: string;
   status?: string;
   onSelect?: (id: number) => void;
   disabled?: boolean;
   showSyntheticToggle?: boolean;
+  layout?: "table" | "cards";
 }) {
   const { params, update } = useEstimatingQuery();
   const q = params.get("quote_q") || "";
@@ -90,6 +92,7 @@ export function QuotePicker({
           <span>견적 검색</span>
           <input
             type="search"
+            autoFocus={layout === "cards"}
             value={q}
             placeholder="프로젝트 번호, 이름, 고객사"
             onChange={(e) =>
@@ -118,6 +121,40 @@ export function QuotePicker({
       )}
       {quotes.busy ? (
         <Loading />
+      ) : layout === "cards" ? (
+        <div className="similar-quote-options">
+          {(quotes.data?.items || []).map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              disabled={disabled || r.id === selected}
+              className={`similar-quote-option ${r.id === selected ? "selected" : ""}`}
+              aria-label={r.id === selected ? "선택됨" : `견적 #${r.id} 선택`}
+              onClick={() =>
+                onSelect ? onSelect(r.id) : update({ quote_id: r.id })
+              }
+            >
+              <span className="similar-quote-code">
+                {r.project_code} · v{r.version}
+              </span>
+              <strong>{r.name}</strong>
+              <span>{r.customer || "고객사 미등록"}</span>
+              <span className="similar-quote-meta">
+                <Badge value={r.status} />
+                <Badge value={r.is_synthetic ? "샘플" : "실제"} />
+                <span>
+                  {r.id === selected ? "선택됨" : "이 견적으로 비교 →"}
+                </span>
+              </span>
+            </button>
+          ))}
+          {!quotes.data?.items.length && !quotes.error && (
+            <p className="empty">
+              조회된 견적이 없습니다. 검색어 또는 상단의 샘플·프로젝트 선택을
+              확인하세요.
+            </p>
+          )}
+        </div>
       ) : (
         <Table
           paginate={false}
