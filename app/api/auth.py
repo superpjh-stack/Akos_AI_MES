@@ -69,7 +69,7 @@ def add_user(db, data, role=None):
 
 @router.get('/api/status')
 def status():
-    return {'service': 'ACOS', 'authentication': 'required'}
+    return {'service': 'AKOS', 'authentication': 'required'}
 
 
 @router.get('/api/auth/status')

@@ -18,8 +18,9 @@ import {
 import { useWorkspaceFilters, workspaceRequest } from "./api";
 import { navigation, visibleNavigation } from "../navigation";
 
-it("preserves the business-plan group order and 44 unique destinations", () => {
+it("preserves the business-plan group order with Summary and 44 business destinations", () => {
   expect(navigation.map((group) => group.id)).toEqual([
+    "H",
     "D",
     "Q",
     "P",
@@ -32,9 +33,9 @@ it("preserves the business-plan group order and 44 unique destinations", () => {
     "K",
   ]);
   const screens = navigation.flatMap((group) => group.items);
-  expect(screens).toHaveLength(44);
-  expect(new Set(screens.map((screen) => screen.path)).size).toBe(44);
-  expect(screens[0].label).toBe("생산현황분석");
+  expect(screens).toHaveLength(45);
+  expect(new Set(screens.map((screen) => screen.path)).size).toBe(45);
+  expect(screens[0].label).toBe("Summary");
   expect(screens.at(-1)?.label).toBe("KPI 관리");
   expect(visibleNavigation("admin").flatMap((group) => group.items)).toEqual(
     screens,
@@ -110,7 +111,7 @@ it("expands and highlights an implemented direct route and contains drawer keybo
   await userEvent.click(trigger);
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   const drawer = screen.getByRole("dialog", { name: "업무 메뉴" });
-  const brand = within(drawer).getByRole("link", { name: "ACOS AI" });
+  const brand = within(drawer).getByRole("link", { name: "AKOS AI" });
   expect(document.activeElement).toBe(brand);
   const last = within(drawer).getAllByRole("button").at(-1);
   await userEvent.tab({ shift: true });
@@ -293,4 +294,22 @@ it("keeps actual zero visible and shows missing values and metric reasons", () =
       "미수집",
     ),
   ).toBeTruthy();
+});
+
+it("places Summary first and provides searchable role-aware workflow links", async () => {
+ setToken('session');
+ mockWorkspace({...account,role:'viewer',role_label:'조회자'});
+ render(<MemoryRouter initialEntries={['/summary']}><App /></MemoryRouter>);
+ await screen.findByRole('heading',{level:1,name:'Summary'});
+ const menu=screen.getByRole('navigation',{name:'업무 메뉴'});
+ expect(within(menu).getAllByRole('link')[0].textContent).toBe('Summary');
+ expect(within(menu).getByRole('link',{name:'Summary'}).getAttribute('aria-current')).toBe('page');
+ const content=within(screen.getByRole('main'));
+ expect(content.queryByRole('link',{name:'견적데이터관리'})).toBeNull();
+ expect(content.queryByRole('link',{name:'사용자 관리'})).toBeNull();
+ fireEvent.click(content.getByRole('button',{name:'발주·입고·납기 문제 확인'}));
+ expect(content.getAllByRole('link',{name:'납기리스크분석'})[0].getAttribute('href')).toBe('/procurement/risks');
+ fireEvent.change(content.getByLabelText('메뉴·업무 검색'),{target:{value:'LOT'}});
+ expect(content.getAllByRole('link',{name:'자재이력조회'}).some(a=>a.getAttribute('href')==='/procurement/materials')).toBe(true);
+ expect(content.getByText('입고 LOT와 공정 투입 이력을 연결해 자재의 사용처를 찾습니다.')).toBeTruthy();
 });

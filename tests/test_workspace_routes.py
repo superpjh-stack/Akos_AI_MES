@@ -31,7 +31,7 @@ def web_client(monkeypatch, tmp_path):
 
 
 def test_http_refresh_routes_match_client_navigation():
-    assert len(SCREEN_PATHS) == len(set(SCREEN_PATHS)) == 44
+    assert len(SCREEN_PATHS) == len(set(SCREEN_PATHS)) == 45
     assert web.BUSINESS_PLAN_UI_PATHS == SCREEN_PATHS
 
 

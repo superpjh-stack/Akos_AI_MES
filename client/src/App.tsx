@@ -1,3 +1,4 @@
+import { MenuFinder } from "./components/menu-finder";
 import { DataWorkspace } from "./pages/data";
 import {
   PredictionWorkspace,
@@ -30,6 +31,16 @@ import {
   ChevronDown,
   X,
   Factory,
+  BookOpen,
+  Calculator,
+  ShoppingCart,
+  ClipboardCheck,
+  Workflow,
+  Settings2,
+  Database,
+  Bot,
+  ChartNoAxesCombined,
+  SlidersHorizontal,
 } from "lucide-react";
 import { can, request, setToken, hasToken, type Row } from "./api";
 import { ErrorBox, Loading } from "./components/common";
@@ -67,7 +78,10 @@ import {
   ProcurementRisks,
   ProcurementSubstitutes,
 } from "./pages/procurement";
+import { Summary } from "./pages/summary";
 import { navigation, visibleNavigation, type ScreenId } from "./navigation";
+
+const groupIcons: Record<string, typeof Factory> = {D:LayoutDashboard,Q:Calculator,P:ShoppingCart,F:ClipboardCheck,O:Workflow,S:Settings2,M:SlidersHorizontal,T:Database,A:Bot,K:ChartNoAxesCombined};
 
 const legacyScreenIds: Record<string, string> = {
   "/projects": "D04",
@@ -220,7 +234,7 @@ export default function App() {
             <span className="brand-mark">
               <Command />
             </span>
-            ACOS<span className="brand-ai">AI</span>
+            AKOS<span className="brand-ai">AI</span>
           </Link>
           <div>
             <p className="eyebrow">MANUFACTURING INTELLIGENCE</p>
@@ -242,7 +256,7 @@ export default function App() {
               <span>FAT</span>
             </div>
           </div>
-          <small>ACOS · 아코스 제조 AI 플랫폼</small>
+          <small>AKOS · 아코스 제조 AI 플랫폼</small>
         </section>
         <section className="login-side">
           <form
@@ -313,6 +327,7 @@ export default function App() {
   const purchaseWritable = ["admin", "manager", "buyer"].includes(user.role);
   const fatWritable = ["admin", "manager", "quality"].includes(user.role);
   const workspaceScreens: Record<ScreenId, ReactElement> = {
+    H01: <Summary role={user.role} />,
     A01: <AgentQuery screen="A01" />,
     A02: <AgentQuery screen="A02" />,
     A03: <AgentDecisions writable={processWritable} costs={estimator} />,
@@ -403,7 +418,7 @@ export default function App() {
           <span className="brand-mark">
             <Command size={24} />
           </span>
-          ACOS<span className="brand-ai">AI</span>
+          AKOS<span className="brand-ai">AI</span>
         </Link>
         {open && (
           <button
@@ -422,6 +437,7 @@ export default function App() {
           </div>
         </div>
         <nav aria-label="업무 메뉴">
+          <Link to="/summary" className={path === "/summary" ? "active" : undefined} aria-current={path === "/summary" ? "page" : undefined}><BookOpen size={19}/><span>Summary</span></Link>
           <Link
             to="/"
             className={path === "/" ? "active" : undefined}
@@ -430,10 +446,11 @@ export default function App() {
             <LayoutDashboard size={19} />
             <span>운영 현황</span>
           </Link>
-          {groups.map((group) => {
+          {groups.filter(group=>group.id!=="H").map((group) => {
             const expanded =
               expandedGroups[group.id] ?? group.id === activeGroup?.id;
             const sectionId = `workspace-menu-${group.id}`;
+            const GroupIcon = groupIcons[group.id] ?? Factory;
             return (
               <section key={group.id} className="workspace-menu-group">
                 <h2>
@@ -449,7 +466,7 @@ export default function App() {
                       }))
                     }
                   >
-                    {group.label}
+                    <span className="workspace-group-label"><GroupIcon size={17} aria-hidden="true"/>{group.label}</span>
                     <ChevronDown aria-hidden="true" size={16} />
                   </button>
                 </h2>
@@ -497,7 +514,7 @@ export default function App() {
             <ChevronRight size={15} />
             <strong>{title}</strong>
           </div>
-          <div className="account">
+          <div className="shell-tools"><MenuFinder role={user.role}/><div className="account">
             <span className="avatar">{user.display_name.slice(0, 1)}</span>
             <div>
               {user.display_name}
@@ -519,7 +536,7 @@ export default function App() {
             >
               <LogOut size={18} />
             </button>
-          </div>
+          </div></div>
         </header>
         <main id="main">
           <ErrorBox message={error} />
@@ -588,7 +605,7 @@ export default function App() {
           </WorkspacePageSize.Provider>
         </main>
         <footer className="workspace-footer">
-          ACOS Manufacturing AI{" "}
+          AKOS Manufacturing AI{" "}
           <span>실제 업무 데이터 기반 · 가상 데이터 별도 표시</span>
         </footer>
       </div>

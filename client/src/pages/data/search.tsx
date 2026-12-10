@@ -548,9 +548,9 @@ export function SearchView({
                         원본 기록 열기
                       </Link>
                       <button className="secondary" onClick={() => {
-                        const text = ["ACOS 검색 근거 발췌 · 전체 원문이 아닙니다", `프로젝트: ${detail.project_code}`, `자료: ${detail.label}`, `원본 파일: ${detail.source_filename || "업무 기록"}`, `위치: ${detail.source_location ? sourceLabel(detail.source_location) : "원본 확인"}`, `샘플 여부: ${detail.is_synthetic ? "가상 샘플 · 실무 사용 금지" : "실제 자료"}`, "", detail.description, "", `원본: ${window.location.origin}${detail.href}`].join("\n");
+                        const text = ["AKOS 검색 근거 발췌 · 전체 원문이 아닙니다", `프로젝트: ${detail.project_code}`, `자료: ${detail.label}`, `원본 파일: ${detail.source_filename || "업무 기록"}`, `위치: ${detail.source_location ? sourceLabel(detail.source_location) : "원본 확인"}`, `샘플 여부: ${detail.is_synthetic ? "가상 샘플 · 실무 사용 금지" : "실제 자료"}`, "", detail.description, "", `원본: ${window.location.origin}${detail.href}`].join("\n");
                         const url = URL.createObjectURL(new Blob([text], {type: "text/plain;charset=utf-8"}));
-                        const link = document.createElement("a"); link.href = url; link.download = "ACOS_검색근거.txt"; link.click();
+                        const link = document.createElement("a"); link.href = url; link.download = "AKOS_검색근거.txt"; link.click();
                         setTimeout(() => URL.revokeObjectURL(url), 1000);
                         setExportMessage("출처와 원문 발췌의 다운로드를 요청했습니다. 전체 자료는 원본 기록에서 확인하세요.");
                       }}>근거 발췌 저장 (.txt)</button>

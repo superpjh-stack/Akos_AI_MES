@@ -36,6 +36,7 @@ LEGACY_UI_PATHS = [
 ]
 # Keep the refresh routes in the order defined by client/src/navigation.ts.
 BUSINESS_PLAN_UI_PATHS = [
+    '/summary',
     '/dashboard/production',
     '/dashboard/quality',
     '/dashboard/equipment',

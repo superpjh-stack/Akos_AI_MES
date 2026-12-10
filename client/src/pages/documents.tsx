@@ -501,7 +501,7 @@ function DocumentViewer({
                             );
                             const a = document.createElement("a");
                             a.href = url;
-                            a.download = `acos-document-${versionId}.json`;
+                            a.download = `akos-document-${versionId}.json`;
                             a.click();
                             setTimeout(() => URL.revokeObjectURL(url), 1000);
                           }, "승인된 AI Ready JSON을 내보냈습니다.")

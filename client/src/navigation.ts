@@ -43,6 +43,7 @@ function group<ScreenId extends string>(
 }
 
 const groups = [
+  group("H", "Summary", [["H01", "Summary", "/summary"]]),
   group("D", "AI 대시보드", [
     ["D01", "생산현황분석", "/dashboard/production"],
     ["D02", "품질현황분석", "/dashboard/quality"],

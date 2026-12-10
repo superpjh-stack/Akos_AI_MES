@@ -53,7 +53,7 @@ def export(body: ExportInput, db: Session = DB):
         data.export_file(db, body),
         media_type=mime,
         headers={
-            'Content-Disposition': f'attachment; filename="acos-{body.area}.{body.format}"',
+            'Content-Disposition': f'attachment; filename="akos-{body.area}.{body.format}"',
             'Cache-Control': 'no-store',
             'X-Content-Type-Options': 'nosniff',
         },

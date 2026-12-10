@@ -63,7 +63,7 @@ export async function downloadQuote(id: string) {
   const url = URL.createObjectURL(await r.blob());
   const a = document.createElement("a");
   a.href = url;
-  a.download = `ACOS-견적-${id}.xlsx`;
+  a.download = `AKOS-견적-${id}.xlsx`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -177,7 +177,7 @@ export async function downloadData(
   const url = URL.createObjectURL(await response.blob());
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `acos-${area}.${format}`;
+  anchor.download = `akos-${area}.${format}`;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

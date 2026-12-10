@@ -276,7 +276,7 @@ def export_package(version_id:int,db:Session=DB,approved_only:bool=False):
         'extraction':{'run_id':run.id,'parser_version':run.parser_version,'warnings':run.warnings},
         'elements':[{'id':e.id,'kind':e.kind,'location':e.location,'original_text':e.original_text,'reviewed_text':e.reviewed_text,
                      'text':e.reviewed_text if e.reviewed_text is not None else e.original_text,'checked':e.checked,'edit_version':e.edit_version} for e in elements]}
-    return JSONResponse(package,headers={'Content-Disposition':f'attachment; filename="acos-document-{v.id}.json"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+    return JSONResponse(package,headers={'Content-Disposition':f'attachment; filename="akos-document-{v.id}.json"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
 
 
 @router.post('/versions/{version_id}/classify')

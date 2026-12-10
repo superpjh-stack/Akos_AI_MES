@@ -551,7 +551,7 @@ it("matches the complete business-plan registry in order", () => {
     navigation
       .flatMap((group) => group.items)
       .map(({ id, label, path }) => [id, label, path]),
-  ).toEqual(routes.map(([id, title, path]) => [id, title, path]));
+  ).toEqual([["H01", "Summary", "/summary"], ...routes.map(([id, title, path]) => [id, title, path])]);
 });
 
 it.each(routes)(
