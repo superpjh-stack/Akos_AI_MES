@@ -3,7 +3,7 @@
 - VPS: `srv1934103.hstgr.cloud` (Hostinger ID `1934103`).
 - Compose project: `akos-ai-mes`; directory: `/docker/akos-ai-mes`.
 - Application release: `ac45f89` on `codex/akos-branding-workspace`.
-- Intended HTTPS URL: `https://akos.187.52.127.215.sslip.io`.
+- Live HTTPS URL: `https://akos.187.52.127.215.sslip.io`.
 - Gateway: existing `rodem-mes-caddy-1`, using `rodem-mes_mesnet`.
 - Database volume: external `akos_ai_mes_dbdata`.
 - Documents and models: `/docker/akos-ai-mes/data`.
@@ -42,3 +42,27 @@ the web container; the application deliberately rejects remote bootstrap.
 `hostinger.Caddyfile` is a snippet for the existing gateway, not a replacement
 for its configuration. Back up the existing file, append the site once,
 validate with `caddy validate`, then reload without restarting other apps.
+
+## Verified deployment — 2026-12-10
+
+The existing local accounts, business data, documents and models were migrated
+from snapshot `20261210T122828.500351Z`. The destination was empty before restore.
+All 50 table row counts (30,082 rows) and 297 backup file hashes matched before
+startup. Two trained-model artifact paths were relocated to `/app/data/models`.
+The migration snapshot and verification report remain in the server's private
+`backups` directory. The local development server was restarted after capture;
+later local changes are not synchronized with the VPS automatically.
+
+Validation passed:
+
+- Public HTTPS certificate, AKOS page title, JS/CSS and three deep links.
+- Web and database health checks; separate document worker running.
+- Existing-account bootstrap closed (`setup_required: false`).
+- Authenticated account, health, overview, project and user API reads: HTTP 200.
+- Unauthenticated project API read: HTTP 401.
+- All 261 document versions verified against their stored sizes and hashes.
+- Both trained models load on Linux; semantic encoder produces 384 dimensions.
+
+Authenticated smoke checks used a temporary session for an existing administrator;
+the session was removed afterward. Existing account passwords were preserved;
+no password reset or new administrator was created.
