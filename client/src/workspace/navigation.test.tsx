@@ -80,7 +80,7 @@ function mockWorkspace(user = account) {
           series: {},
           rows: { items: [], total: 0, page: 1, page_size: 25 },
         };
-      if (url.startsWith("/api/workspace/procurement/"))
+      if (url.startsWith("/api/workspace/procurement/") || url.startsWith("/api/workspace/process/"))
         return { items: [], total: 0, page: 1, page_size: 25 };
       return [];
     },
@@ -312,4 +312,20 @@ it("places Summary first and provides searchable role-aware workflow links", asy
  fireEvent.change(content.getByLabelText('메뉴·업무 검색'),{target:{value:'LOT'}});
  expect(content.getAllByRole('link',{name:'자재이력조회'}).some(a=>a.getAttribute('href')==='/procurement/materials')).toBe(true);
  expect(content.getByText('입고 LOT와 공정 투입 이력을 연결해 자재의 사용처를 찾습니다.')).toBeTruthy();
+});
+
+it("keeps sample scope when moving from work plans through the sidebar", async () => {
+  setToken("session");
+  const fetch = mockWorkspace();
+  render(<MemoryRouter initialEntries={["/process/results?project_id=415&include_synthetic=true&tab=plans&record_id=7"]}><App /></MemoryRouter>);
+  const toggle = await screen.findByRole("checkbox", { name: "샘플 데이터 포함" });
+  expect((toggle as HTMLInputElement).checked).toBe(true);
+  const label = navigation.flatMap((g) => g.items).find((s) => s.path === "/process/conditions")!.label;
+  const menu = screen.getByRole("navigation", { name: "업무 메뉴" });
+  const link = within(menu).getByRole("link", { name: label });
+  expect(link.getAttribute("href")).toBe("/process/conditions?include_synthetic=true&range=all&project_id=415");
+  await userEvent.click(link);
+  await screen.findByRole("heading", { name: "작업 대상과 적용기간 찾기" });
+  expect((screen.getByRole("checkbox", { name: "샘플 데이터 포함" }) as HTMLInputElement).checked).toBe(true);
+  expect(fetch.mock.calls.some(([url]) => url.includes("/process/conditions?") && url.includes("project_id=415") && url.includes("include_synthetic=true") && !url.includes("record_id="))).toBe(true);
 });

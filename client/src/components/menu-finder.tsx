@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { sampleMenuHref } from "../workspace/sample-scope";
+import { Link, useLocation } from "react-router-dom";
 import { Search, ArrowUpRight } from "lucide-react";
 import { Modal } from "./common";
 import { visibleNavigation } from "../navigation";
 
 export function MenuFinder({ role }: { role: string }) {
+  const { search } = useLocation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   useEffect(() => {
@@ -67,7 +69,7 @@ export function MenuFinder({ role }: { role: string }) {
                 <section key={g.id}>
                   <h3>{g.label}</h3>
                   {g.items.map((s) => (
-                    <Link key={s.id} to={s.path} onClick={() => setOpen(false)}>
+                    <Link key={s.id} to={sampleMenuHref(s.path, search)} onClick={() => setOpen(false)}>
                       <span>{s.label}</span>
                       <ArrowUpRight size={15} aria-hidden="true" />
                     </Link>

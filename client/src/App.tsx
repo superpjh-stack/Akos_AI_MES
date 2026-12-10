@@ -1,3 +1,5 @@
+import { SampleScope } from "./components/sample-scope";
+import { sampleMenuHref } from "./workspace/sample-scope";
 import { RelatedWork } from "./components/related-work";
 import { MenuFinder } from "./components/menu-finder";
 import { DataWorkspace } from "./pages/data";
@@ -140,7 +142,7 @@ export default function App() {
   const sidebarBrand = useRef<HTMLAnchorElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const restoreMenuFocus = useRef(false);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const path = pathname.replace(/\/+$/, "") || "/";
   const legacyRoute = path.replace(/^\/(projects|quotes)\/\d+$/, "/$1");
   const activeGroup = navigation.find((group) =>
@@ -231,7 +233,7 @@ export default function App() {
     return (
       <div className="login-page">
         <section className="login-story">
-          <Link to="/" className="brand">
+          <Link to={sampleMenuHref("/", search)} className="brand">
             <span className="brand-mark">
               <Command />
             </span>
@@ -411,7 +413,7 @@ export default function App() {
         className={`sidebar ${open ? "open" : ""}`}
       >
         <Link
-          to="/"
+          to={sampleMenuHref("/", search)}
           className="brand"
           ref={sidebarBrand}
           onClick={() => setOpen(false)}
@@ -438,9 +440,9 @@ export default function App() {
           </div>
         </div>
         <nav aria-label="업무 메뉴">
-          <Link to="/summary" className={path === "/summary" ? "active" : undefined} aria-current={path === "/summary" ? "page" : undefined}><BookOpen size={19}/><span>Summary</span></Link>
+          <Link to={sampleMenuHref("/summary", search)} className={path === "/summary" ? "active" : undefined} aria-current={path === "/summary" ? "page" : undefined}><BookOpen size={19}/><span>Summary</span></Link>
           <Link
-            to="/"
+            to={sampleMenuHref("/", search)}
             className={path === "/" ? "active" : undefined}
             aria-current={path === "/" ? "page" : undefined}
           >
@@ -477,7 +479,7 @@ export default function App() {
                     return (
                       <Link
                         key={screen.id}
-                        to={screen.path}
+                        to={sampleMenuHref(screen.path, search)}
                         className={selected ? "active" : undefined}
                         aria-current={selected ? "page" : undefined}
                         onClick={() => setOpen(false)}
@@ -542,6 +544,7 @@ export default function App() {
         <main id="main">
           <ErrorBox message={error} />
           <WorkspacePageSize.Provider value={pageSize}>
+            <SampleScope key={userId} />
             <Routes>
               {navigation
                 .flatMap((group) => group.items)
@@ -598,7 +601,7 @@ export default function App() {
                 element={
                   <div className="empty">
                     <h1>페이지를 찾을 수 없습니다.</h1>
-                    <Link to="/">운영 현황으로 이동</Link>
+                    <Link to={sampleMenuHref("/", search)}>운영 현황으로 이동</Link>
                   </div>
                 }
               />

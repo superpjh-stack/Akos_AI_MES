@@ -1,3 +1,4 @@
+import { sampleMenuHref } from "../workspace/sample-scope";
 import { RelatedWork } from "../components/related-work";
 import { DocumentLibrary } from "./documents";
 import { useState } from "react";
@@ -59,8 +60,11 @@ const fatColumns: [string, string, ((r: Row) => React.ReactNode)?][] = [
   ["recorded_by", "기록자"],
 ];
 export function Overview() {
-  const { data: d, error, busy, reload } = useData("/platform/overview");
-  const ps = useData<Row[]>("/platform/projects");
+  const [params] = useSearchParams();
+  const synthetic = params.get("include_synthetic") === "true";
+  const suffix = synthetic ? "?include_synthetic=true" : "";
+  const { data: d, error, busy, reload } = useData(`/platform/overview${suffix}`);
+  const ps = useData<Row[]>(`/platform/projects${suffix}`);
   return (
     <>
       <Head
@@ -77,7 +81,7 @@ export function Overview() {
           <RefreshCw size={16} />
           새로고침
         </button>
-        <Link className="primary" to="/projects">
+        <Link className="primary" to={sampleMenuHref("/projects", params.toString())}>
           <Plus size={17} />
           프로젝트 관리
         </Link>
@@ -100,7 +104,7 @@ export function Overview() {
               <div className="overview-date">
                 <span>업무 기준일</span>
                 <strong>{d.as_of.replaceAll("-", " . ")}</strong>
-                <small>실제 데이터 기준</small>
+                <small>{synthetic ? "샘플 포함 · 전체 프로젝트 기준" : "실제 데이터 기준"}</small>
               </div>
             </div>
             <div className="metrics">
@@ -109,7 +113,7 @@ export function Overview() {
                   FolderKanban,
                   "프로젝트",
                   d.project_count,
-                  "등록된 실제 프로젝트",
+                  synthetic ? "샘플 포함 전체 프로젝트" : "등록된 실제 프로젝트",
                   "/projects",
                 ],
                 [
@@ -139,7 +143,7 @@ export function Overview() {
                   <Link
                     className="metric"
                     key={String(label)}
-                    to={to as string}
+                    to={sampleMenuHref(to as string, params.toString())}
                   >
                     <div>
                       <span>{label as string}</span>
@@ -233,7 +237,7 @@ export function Overview() {
             </div>
             <Panel
               title="프로젝트 현황"
-              action={<Link to="/projects">전체 보기</Link>}
+              action={<Link to={sampleMenuHref("/projects", params.toString())}>전체 보기</Link>}
             >
               <ErrorBox message={ps.error} />
               <Table
@@ -266,9 +270,10 @@ const projectColumns: [string, string, ((r: Row) => React.ReactNode)?][] = [
   ],
 ];
 export function Projects({ user }: { user: Row }) {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const synthetic = params.get("include_synthetic") === "true";
+  const setSynthetic = (value: boolean) => { const next = new URLSearchParams(params); next.set("include_synthetic", String(value)); setParams(next); };
   const [q, setQ] = useState(""),
-    [synthetic, setSynthetic] = useState(false),
     [modal, setModal] = useState(
       can(user, "projects") && params.get("create") === "true",
     );
