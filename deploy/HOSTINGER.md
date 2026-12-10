@@ -2,7 +2,7 @@
 
 - VPS: `srv1934103.hstgr.cloud` (Hostinger ID `1934103`).
 - Compose project: `akos-ai-mes`; directory: `/docker/akos-ai-mes`.
-- Application release: `ac45f89` on `codex/akos-branding-workspace`.
+- Application release: `77af10e` on `codex/akos-branding-workspace`.
 - Live HTTPS URL: `https://akos.187.52.127.215.sslip.io`.
 - Gateway: existing `rodem-mes-caddy-1`, using `rodem-mes_mesnet`.
 - Database volume: external `akos_ai_mes_dbdata`.
@@ -66,3 +66,17 @@ Validation passed:
 Authenticated smoke checks used a temporary session for an existing administrator;
 the session was removed afterward. Existing account passwords were preserved;
 no password reset or new administrator was created.
+
+## Menu relationship update — 2026-12-11 (KST)
+
+Application image `akos-ai-mes:77af10e` is running. Only web and worker were
+recreated; existing database, documents, models, accounts and gateway routing
+were retained. A PostgreSQL backup and prior server environment were saved in
+`/docker/akos-ai-mes/backups/before-menu-links-20261210T160912Z` before switching.
+The prior application image `ac45f89` remains available for rollback.
+
+All 45 menu routes return HTTP 200 over HTTPS. Deployed JS/CSS hashes match the
+locally verified production build. Authenticated account/health/overview/project/
+user API reads returned 200, an unauthenticated project read returned 401, and
+one scoped order had identical business data in the order and risk endpoints.
+Temporary smoke-test authentication was removed after verification.
