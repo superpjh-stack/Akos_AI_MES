@@ -1,0 +1,11 @@
+# Append to the existing /docker/rodem-mes/Caddyfile, then validate and reload.
+# Port 80 belongs to another gateway; use TLS-ALPN on this gateway's port 443.
+akos.187.52.127.215.sslip.io {
+    tls {
+        issuer acme {
+            disable_http_challenge
+        }
+    }
+    encode zstd gzip
+    reverse_proxy akos-ai-mes-web:8511
+}

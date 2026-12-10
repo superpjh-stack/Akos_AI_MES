@@ -1,0 +1,44 @@
+# AKOS Hostinger deployment
+
+- VPS: `srv1934103.hstgr.cloud` (Hostinger ID `1934103`).
+- Compose project: `akos-ai-mes`; directory: `/docker/akos-ai-mes`.
+- Application release: `ac45f89` on `codex/akos-branding-workspace`.
+- Intended HTTPS URL: `https://akos.187.52.127.215.sslip.io`.
+- Gateway: existing `rodem-mes-caddy-1`, using `rodem-mes_mesnet`.
+- Database volume: external `akos_ai_mes_dbdata`.
+- Documents and models: `/docker/akos-ai-mes/data`.
+- Database password: server-only `.env`, mode 0600. Never commit it.
+
+The application and database publish no host ports. The HTTPS gateway routes
+to `akos-ai-mes-web:8511`. Port 8511 on the host belongs to a different app.
+The database is attached only to the AKOS project network. Only the web service
+joins the gateway network. Certificate issuance uses TLS-ALPN on port 443,
+because another gateway owns port 80.
+
+## Operation
+
+```sh
+cd /docker/akos-ai-mes
+docker compose ps
+docker compose logs --tail 100 web worker
+docker compose exec -T web curl -fsS http://127.0.0.1:8511/api/status
+```
+
+Build a new image from a committed release, then change `AKOS_IMAGE_TAG` in
+the server `.env` and run `docker compose up -d`. Back up the database and
+document/model directories before applying migrations. Existing image tags
+and release directories are retained. Do not remove the database volume.
+
+Initial local data migration is a separate step: restore into the empty AKOS
+database with `pg_restore --no-owner --no-acl --single-transaction`, copy the
+matching document/model snapshot, and compare all table counts and file
+SHA-256 hashes with the backup manifest before starting web and worker.
+Any model artifact paths pointing at the original Mac must be mapped to
+the corresponding `/app/data/models` files in the destination database.
+
+An empty database requires creating the first administrator locally within
+the web container; the application deliberately rejects remote bootstrap.
+
+`hostinger.Caddyfile` is a snippet for the existing gateway, not a replacement
+for its configuration. Back up the existing file, append the site once,
+validate with `caddy validate`, then reload without restarting other apps.

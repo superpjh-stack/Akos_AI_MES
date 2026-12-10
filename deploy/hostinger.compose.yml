@@ -1,0 +1,72 @@
+name: akos-ai-mes
+
+x-runtime: &runtime
+  image: akos-ai-mes:${AKOS_IMAGE_TAG:-ac45f89}
+  environment: &environment
+    ACOS_DATABASE_URL: postgresql+psycopg://acos:${ACOS_DB_PASSWORD:?Set database password}@db:5432/acos_estimate
+    ACOS_DOCUMENT_STORAGE: local
+    ACOS_EMBEDDED_WORKER: "0"
+    ACOS_AUTO_INIT_DB: "0"
+    ACOS_CREATE_DATABASE: "0"
+    ACOS_ALLOWED_HOSTS: localhost,127.0.0.1,akos.187.52.127.215.sslip.io
+    OMP_NUM_THREADS: "2"
+    OPENBLAS_NUM_THREADS: "2"
+  volumes:
+    - /docker/akos-ai-mes/data:/app/data
+  networks:
+    - default
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: acos_estimate
+      POSTGRES_USER: acos
+      POSTGRES_PASSWORD: ${ACOS_DB_PASSWORD:?Set database password}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U acos -d acos_estimate"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  init:
+    <<: *runtime
+    command: [python, -m, app.db.session]
+    depends_on:
+      db:
+        condition: service_healthy
+  web:
+    <<: *runtime
+    restart: unless-stopped
+    networks:
+      default:
+      gateway:
+        aliases: [akos-ai-mes-web]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, curl, -fsS, http://127.0.0.1:8511/api/status]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+  worker:
+    <<: *runtime
+    command: [python, -m, app.documents.worker]
+    restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+volumes:
+  dbdata:
+    external: true
+    name: akos_ai_mes_dbdata
+
+networks:
+  gateway:
+    external: true
+    name: rodem-mes_mesnet
